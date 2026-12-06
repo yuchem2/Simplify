@@ -131,6 +131,9 @@ final class MemoLineStyler: NSObject, NSTextContentStorageDelegate, NSTextLayout
     func update(force: Bool = false) {
         guard let textView, let storage = textView.textContentStorage, let text = storage.textStorage else { return }
         let string = text.string
+        // SwiftUI's TextEditor lays the first paragraph out one line too low after an input method
+        // (Korean) has committed a letter in it, a bare TextEditor too; the next pass puts it back.
+        Task { @MainActor [weak self] in self?.settleFirstParagraph() }
         let widened = Self.hasRange(in: string)
         let children = MemoTimeline.childLines(in: string as NSString)
         var rule: NSRange?
@@ -229,6 +232,23 @@ final class MemoLineStyler: NSObject, NSTextContentStorageDelegate, NSTextLayout
         }
         // Laid out now, so the paragraphs made again show even with no edit or scroll to follow.
         if !changed.isEmpty { textView.textLayoutManager?.textViewportLayoutController.layoutViewport() }
+    }
+
+    /// The first paragraph starts at the top of the text; when TextKit has put it lower, the
+    /// viewport is laid out again from there.
+    private func settleFirstParagraph() {
+        guard let manager = textView?.textLayoutManager else { return }
+        var top: CGFloat?
+        var range: NSTextRange?
+        manager.enumerateTextLayoutFragments(from: manager.documentRange.location, options: []) { fragment in
+            top = fragment.layoutFragmentFrame.minY
+            range = fragment.rangeInElement
+            return false
+        }
+        guard let top, top != 0, let range else { return }
+        manager.invalidateLayout(for: range)
+        manager.ensureLayout(for: range)
+        manager.textViewportLayoutController.layoutViewport()
     }
 
     /// After the memo's width changed: every table is fitted again.
