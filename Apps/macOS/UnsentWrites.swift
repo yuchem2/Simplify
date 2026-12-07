@@ -2,23 +2,22 @@ import SwiftUI
 import SimplifyKit
 
 /// Stands in the toolbar instead of the sync status while event changes have not reached their
-/// calendar: `보내기 대기 2건`, or with a warning sign `보내지 못한 일정 1건`. A click lists them in a
-/// box under it.
+/// calendar (`CalendarController.showsUnsentWrites`): `보내기 대기 2건`, or with a warning sign
+/// `보내지 못한 일정 1건`. A click lists them in a box under it.
 struct UnsentWritesButton: View {
-    let calendars: CalendarController
-    @State private var isOpen = false
+    @Bindable var calendars: CalendarController
 
     var body: some View {
         let failed = calendars.unsentWrites.filter(\.isFailed).count
-        Button { isOpen.toggle() } label: {
+        Button { calendars.showsUnsentList.toggle() } label: {
             Label(failed > 0 ? "보내지 못한 일정 \(failed)건" : "보내기 대기 \(calendars.unsentWrites.count)건",
                   systemImage: failed > 0 ? "exclamationmark.triangle" : "arrow.triangle.2.circlepath")
                 .fontWeight(failed > 0 ? .semibold : .regular)
         }
         // Errors stay in ink: the warning sign and the weight tell them apart, red is for holidays and delete.
-        .buttonStyle(DrawnButtonStyle(.text, active: isOpen))
+        .buttonStyle(DrawnButtonStyle(.text, active: calendars.showsUnsentList))
         .help(calendars.isOffline ? "인터넷에 연결되면 저장돼요" : "보낼 변경 목록")
-        .anchoredPop(isPresented: $isOpen) {
+        .anchoredPop(isPresented: $calendars.showsUnsentList) {
             // A pop stays square, though the title bar's controls are round.
             UnsentWritesList(calendars: calendars)
                 .environment(\.controlCornerRadius, 0)
@@ -91,6 +90,34 @@ struct UnsentWritesList: View {
         case .sent: "보냈어요"
         }
         return [action, calendarName, state].compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+/// A word at the foot of the window when the calendar refuses a change saved here (a conflict, a
+/// read-only calendar). It goes by itself; the change itself waits in 보내지 못한 일정.
+struct WriteFailureToast: View {
+    let calendars: CalendarController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if let failure = calendars.newFailure {
+                NoticeBar(failure.message, tone: .warning, action: (label: "보기", perform: {
+                    // Discarded meanwhile, there is no list to open.
+                    if calendars.showsUnsentWrites { calendars.showsUnsentList = true }
+                    calendars.dismissFailure(failure)
+                }))
+                .frame(maxWidth: 420)
+                .padding(Metrics.spaceXl)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                .task(id: failure.id) {
+                    AccessibilityNotification.Announcement(failure.message).post()
+                    try? await Task.sleep(for: .seconds(6))
+                    calendars.dismissFailure(failure)
+                }
+            }
+        }
+        .animation(.easeOut(duration: Metrics.motionPanel), value: calendars.newFailure)
     }
 }
 

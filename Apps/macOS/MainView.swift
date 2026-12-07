@@ -75,6 +75,7 @@ struct MainView: View {
             .overlayPreferenceValue(EventAnchorKey.self) { anchors in
                 EventPopoverLayer(model: model, calendars: calendars, anchors: anchors)
             }
+            .overlay(alignment: .bottom) { WriteFailureToast(calendars: calendars) }
 
             // Settings floats over the dimmed window.
             if model.isSettingsOpen {
@@ -177,7 +178,7 @@ struct MainToolbar: ToolbarContent {
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .primaryAction) {
             Group {
-                if calendars.unsentWrites.isEmpty {
+                if !calendars.showsUnsentWrites {
                     SyncStatusView(calendars: calendars) { model.isSettingsOpen = true }
                 } else {
                     UnsentWritesButton(calendars: calendars)

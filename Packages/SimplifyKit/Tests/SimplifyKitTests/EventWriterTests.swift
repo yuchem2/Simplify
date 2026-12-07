@@ -66,12 +66,15 @@ struct EventWriterTests {
         return draft
     }
 
-    @Test func onlineChangesGoStraightThrough() async throws {
+    /// A change shows at once and reaches the provider with the next flush, online or not.
+    @Test func aChangeShowsAtOnceAndGoesWithTheFlush() async throws {
         let provider = RecordingProvider()
         let writer = EventWriter(fileURL: tempFile())
-        #expect(try await writer.create(draft("점심"), in: google, accountID: account, provider: provider, calendar: seoul) == .saved)
+        await writer.create(draft("점심"), in: google, accountID: account)
+        #expect(await writer.overlay([], calendar: seoul).map(\.title) == ["점심"])
+        #expect(await provider.calls.isEmpty)
+        #expect(await writer.flush(calendar: seoul) { _ in provider } == [account])
         #expect(await provider.calls.count == 1)
-        #expect(await writer.pending.isEmpty)
     }
 
     @Test func offlineChangesWaitAndSurviveARestart() async throws {
@@ -79,7 +82,8 @@ struct EventWriterTests {
         let provider = RecordingProvider()
         await provider.refuse { _ in .offline }
         let writer = EventWriter(fileURL: file)
-        #expect(try await writer.create(draft("점심"), in: google, accountID: account, provider: provider, calendar: seoul) == .queued)
+        await writer.create(draft("점심"), in: google, accountID: account)
+        #expect(await writer.flush(calendar: seoul) { _ in provider }.isEmpty)
 
         let restarted = EventWriter(fileURL: file)
         #expect(await restarted.pending.count == 1)
@@ -101,30 +105,46 @@ struct EventWriterTests {
         #expect(await EventWriter(fileURL: file).pending.isEmpty)
     }
 
-    /// While something waits, later changes of the account wait behind it, even online.
+    /// Changes reach the provider in the order they were made.
     @Test func laterChangesKeepTheirOrder() async throws {
         let provider = RecordingProvider()
         await provider.refuse { _ in .offline }
         let writer = EventWriter(fileURL: tempFile())
-        _ = try await writer.update(event("A", "a"), to: draft("A1", event("A", "a")), scope: .allOccurrences, in: google, accountID: account, provider: provider, calendar: seoul)
-        await provider.refuse { _ in nil }
-        #expect(try await writer.update(event("B", "b"), to: draft("B1", event("B", "b")), scope: .allOccurrences, in: google, accountID: account, provider: provider, calendar: seoul) == .queued)
-        #expect(try await writer.create(draft("다른 계정"), in: google, accountID: "google:2", provider: provider, calendar: seoul) == .saved)
-
+        await writer.update(event("A", "a"), to: draft("A1", event("A", "a")), scope: .allOccurrences, in: google, accountID: account)
         _ = await writer.flush(calendar: seoul) { _ in provider }
-        #expect(await provider.calls.suffix(2) == ["update A A1", "update B B1"])
+        await provider.refuse { _ in nil }
+        await writer.update(event("B", "b"), to: draft("B1", event("B", "b")), scope: .allOccurrences, in: google, accountID: account)
+        await writer.update(event("C", "c"), to: draft("C1", event("C", "c")), scope: .allOccurrences, in: google, accountID: "google:2")
+
+        #expect(await writer.flush(calendar: seoul) { _ in provider } == [account, "google:2"])
+        #expect(await provider.calls == ["update A A1", "update B B1", "update C C1"])
+    }
+
+    /// A flush asked for while one runs is not lost: the running one goes round again.
+    @Test func aChangeSavedDuringAFlushGoesToo() async throws {
+        let provider = RecordingProvider()
+        await provider.slowCreates(.milliseconds(300))
+        await provider.refuse { $0.hasSuffix("점심") ? .conflict : nil }
+        let writer = EventWriter(fileURL: tempFile())
+        await writer.create(draft("점심"), in: google, accountID: account)
+        let flushing = Task { await writer.flush(calendar: seoul) { _ in provider } }
+        try await Task.sleep(for: .milliseconds(100))
+        await writer.update(event("B", "b"), to: draft("B1", event("B", "b")), scope: .allOccurrences, in: google, accountID: "google:2")
+        #expect(await writer.flush(calendar: seoul) { _ in provider }.isEmpty)
+        #expect(await flushing.value == ["google:2"])
+        #expect(await provider.calls == ["update B B1"])
     }
 
     @Test func anEventMadeAndDeletedOfflineIsForgotten() async throws {
         let provider = RecordingProvider()
         await provider.refuse { _ in .offline }
         let writer = EventWriter(fileURL: tempFile())
-        _ = try await writer.create(draft("점심"), in: google, accountID: account, provider: provider, calendar: seoul)
+        await writer.create(draft("점심"), in: google, accountID: account)
         let made = await writer.overlay([], calendar: seoul)[0]
-        _ = try await writer.update(made, to: draft("점심 (변경)", made), scope: .allOccurrences, in: google, accountID: account, provider: provider, calendar: seoul)
+        await writer.update(made, to: draft("점심 (변경)", made), scope: .allOccurrences, in: google, accountID: account)
         #expect(await writer.overlay([], calendar: seoul).map(\.title) == ["점심 (변경)"])
 
-        #expect(try await writer.delete(made, scope: .allOccurrences, in: google, accountID: account, provider: provider, calendar: seoul) == .saved)
+        await writer.delete(made, scope: .allOccurrences, in: google, accountID: account)
         #expect(await writer.pending.isEmpty)
         #expect(await provider.calls.isEmpty)
     }
@@ -134,29 +154,48 @@ struct EventWriterTests {
         let provider = RecordingProvider()
         await provider.refuse { _ in .offline }
         let writer = EventWriter(fileURL: tempFile())
-        _ = try await writer.create(draft("점심"), in: google, accountID: account, provider: provider, calendar: seoul)
+        await writer.create(draft("점심"), in: google, accountID: account)
         let made = await writer.overlay([], calendar: seoul)[0]
-        _ = try await writer.update(made, to: draft("저녁", made), scope: .allOccurrences, in: google, accountID: account, provider: provider, calendar: seoul)
+        await writer.update(made, to: draft("저녁", made), scope: .allOccurrences, in: google, accountID: account)
         await provider.refuse { _ in nil }
         _ = await writer.flush(calendar: seoul) { _ in provider }
         #expect(await provider.calls == ["create \(made.remoteID) 점심", "update \(made.remoteID) 저녁"])
     }
 
-    /// Deleting an event while its offline create is on its way waits for it, then deletes it for real.
+    /// Deleting an event while its create is on its way deletes it for real once it gets there.
     @Test func aDeleteDuringTheSendIsNotLost() async throws {
         let provider = RecordingProvider()
         await provider.refuse { _ in .offline }
         let writer = EventWriter(fileURL: tempFile())
-        _ = try await writer.create(draft("점심"), in: google, accountID: account, provider: provider, calendar: seoul)
+        await writer.create(draft("점심"), in: google, accountID: account)
         let made = await writer.overlay([], calendar: seoul)[0]
         await provider.refuse { _ in nil }
         await provider.slowCreates(.milliseconds(300))
 
         let flushing = Task { await writer.flush(calendar: seoul) { _ in provider } }
         try await Task.sleep(for: .milliseconds(100))
-        #expect(try await writer.delete(made, scope: .allOccurrences, in: google, accountID: account, provider: provider, calendar: seoul) == .saved)
+        await writer.delete(made, scope: .allOccurrences, in: google, accountID: account)
         _ = await flushing.value
         #expect(await provider.calls == ["create \(made.remoteID) 점심", "delete \(made.remoteID)"])
+    }
+
+    /// Refused on its way after it was deleted here: nothing is left to tell about.
+    @Test func aRefusedEventDeletedOnItsWayIsForgotten() async throws {
+        let provider = RecordingProvider()
+        await provider.slowCreates(.milliseconds(300))
+        await provider.refuse { $0.hasPrefix("create") ? .readOnly : nil }
+        let writer = EventWriter(fileURL: tempFile())
+        await writer.create(draft("점심"), in: google, accountID: account)
+        let made = await writer.overlay([], calendar: seoul)[0]
+        let flushing = Task { await writer.flush(calendar: seoul) { _ in provider } }
+        try await Task.sleep(for: .milliseconds(100))
+        await writer.delete(made, scope: .allOccurrences, in: google, accountID: account)
+        // Not given up while it is on its way.
+        await writer.discard(await writer.pending[0].id)
+        #expect(await writer.pending.count == 2)
+        _ = await flushing.value
+        #expect(await writer.pending.isEmpty)
+        #expect(await provider.calls.isEmpty)
     }
 
     @Test func anUnreadableQueueIsSetAside() async throws {
@@ -172,7 +211,7 @@ struct EventWriterTests {
         await provider.refuse { _ in .offline }
         let writer = EventWriter(fileURL: tempFile())
         for (id, title) in [("A", "A1"), ("A", "A2"), ("B", "B1")] {
-            _ = try await writer.update(event(id, id), to: draft(title, event(id, id)), scope: .allOccurrences, in: google, accountID: account, provider: provider, calendar: seoul)
+            await writer.update(event(id, id), to: draft(title, event(id, id)), scope: .allOccurrences, in: google, accountID: account)
         }
         await provider.refuse { $0.hasPrefix("update A") ? .conflict : nil }
         #expect(await writer.flush(calendar: seoul) { _ in provider } == [account])
@@ -193,7 +232,7 @@ struct EventWriterTests {
         let provider = RecordingProvider()
         await provider.refuse { _ in .offline }
         let writer = EventWriter(fileURL: tempFile())
-        _ = try await writer.create(draft("점심"), in: google, accountID: account, provider: provider, calendar: seoul)
+        await writer.create(draft("점심"), in: google, accountID: account)
         await provider.refuse { _ in .http(status: 503) }
         #expect(await writer.flush(calendar: seoul) { _ in provider }.isEmpty)
         #expect(await writer.pending.map(\.status) == [.waiting])

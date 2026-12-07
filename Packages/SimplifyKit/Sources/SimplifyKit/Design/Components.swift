@@ -555,19 +555,22 @@ public struct Tag: View {
 }
 
 /// A notice across the top of a panel or popover. `.warning` is for something that went wrong:
-/// the error tint and a warning sign, never red.
+/// the error tint and a warning sign, never red. `action` puts a text button at its end.
 public struct NoticeBar: View {
     public enum Tone: Sendable { case info, warning }
     var title: String?
     var message: String
     var tone: Tone
     var icon: String?
+    var action: (label: String, perform: () -> Void)?
 
-    public init(_ message: String, title: String? = nil, tone: Tone = .warning, icon: String? = nil) {
+    public init(_ message: String, title: String? = nil, tone: Tone = .warning, icon: String? = nil,
+                action: (label: String, perform: () -> Void)? = nil) {
         self.title = title
         self.message = message
         self.tone = tone
         self.icon = icon
+        self.action = action
     }
 
     public var body: some View {
@@ -578,6 +581,11 @@ public struct NoticeBar: View {
             Text("\(Text(title.map { $0 + " " } ?? "").fontWeight(.semibold))\(message)")
                 .textStyle(.small)
                 .fixedSize(horizontal: false, vertical: true)
+            if let action {
+                Spacer(minLength: Metrics.spaceS)
+                Button(action.label, action: action.perform)
+                    .buttonStyle(DrawnButtonStyle(.text))
+            }
         }
         .foregroundStyle(Tokens.error)
         .padding(.horizontal, Metrics.spaceM)
@@ -585,7 +593,8 @@ public struct NoticeBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(tone == .warning ? Color.errorTint : Color.raised)
         .overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))
-        .accessibilityElement(children: .combine)
+        // With a button, its button stays one of its own to reach.
+        .accessibilityElement(children: action == nil ? .combine : .contain)
     }
 }
 

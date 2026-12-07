@@ -93,9 +93,10 @@ final class CalendarController {
     private(set) var holidayDays: Set<Date> = []
     /// The last sync error of each account, in words, until a sync of that account succeeds.
     private(set) var problems: [String: String] = [:]
-    /// Changes saved while offline, or refused by the provider, that have not reached it yet.
+    /// Changes that have not reached their provider yet: waiting, or refused.
     private(set) var unsentWrites: [PendingWrite] = [] {
         didSet {
+            updateUnsentShown()
             unsentByKey = [:]
             for write in unsentWrites {
                 let key: String? = if case .create(let id) = write.kind { write.calendar.sourceID + ":" + id }
@@ -107,6 +108,17 @@ final class CalendarController {
     }
     /// The unsent change of each event, by `sourceID:series id`.
     private var unsentByKey: [String: PendingWrite] = [:]
+    /// Unsent changes worth a word in the title bar: while offline, once refused, or after they
+    /// have waited `unsentGrace`. A save that goes out at once never shows there.
+    private(set) var showsUnsentWrites = false
+    static let unsentGrace: Duration = .seconds(3)
+    /// Changes the calendar refused since last time, for the toast (`WriteFailureToast`).
+    private(set) var newFailure: WriteFailure?
+    /// Refused changes already told about; nil until the queue is first read, so ones refused
+    /// before this launch do not pop up again.
+    private var knownFailures: Set<UUID>?
+    /// The 보내지 못한 일정 list under the title bar button, opened from there or from the toast.
+    var showsUnsentList = false
     /// Something sent or waiting is laid over the cache.
     private var hasOverlay = false
     /// Counts reloads, so an overlay worked out for an older one is dropped.
@@ -219,6 +231,7 @@ final class CalendarController {
         guard generation == reloadGeneration else { return }
         hasOverlay = !pending.isEmpty
         unsentWrites = pending.filter { if case .sent = $0.status { false } else { true } }
+        noteNewFailures()
         let visible = shown.filter { sources[$0.sourceID]?.isVisible == true }
         guard visible != snapshots else { return }
         snapshots = visible
@@ -260,6 +273,7 @@ final class CalendarController {
                 guard let self else { return }
                 let cameBack = !self.networkReachable && path.status == .satisfied
                 self.networkReachable = path.status == .satisfied
+                self.updateUnsentShown()
                 if cameBack { await self.syncAll() } else { self.reload() }
             }
         }
@@ -299,7 +313,8 @@ final class CalendarController {
             guard !ready.isEmpty else { reload(); return }
             isSyncing = true
             status = .syncing
-            // Changes kept while offline go out first, so this round brings them back.
+            // Changes still waiting go out first, so this round brings them back. One being sent
+            // already (a save just made) comes back with that save's own sync.
             if networkReachable { await sendUnsentWrites() }
             for account in ready {
                 await sync(account.id)
@@ -589,38 +604,106 @@ final class CalendarController {
         }
     }
 
-    /// Saves the editor's event. Online it goes to the provider (`.saved`); bring it onto the calendar
-    /// with `resync`. Offline it waits in the queue (`.queued`) and shows from there at once.
-    func save(_ editor: EventEditorModel, scope: WriteScope) async throws -> EventWriter.Outcome {
+    /// Saves the editor's event. It shows at once (laid over the cache) and goes to the provider
+    /// behind the screen; a refusal comes back later as a failed unsent change and a toast.
+    func save(_ editor: EventEditorModel, scope: WriteScope) async throws {
         guard let source = sources[editor.fields.sourceID] else { throw CalendarSyncError.readOnly }
+        try checkCanSend(source.accountID)
         let draft = editor.draft()
-        let outcome: EventWriter.Outcome
         if let event = editor.event, let occurrence = editor.occurrence {
             let scope = Self.editScope(scope, occurrence: occurrence, event: event, calendar: calendar)
-            outcome = try await writer.update(event, to: draft, scope: scope, in: reference(source), accountID: source.accountID,
-                                              provider: provider(for: source.accountID), calendar: calendar)
+            await writer.update(event, to: draft, scope: scope, in: reference(source), accountID: source.accountID)
         } else {
-            outcome = try await writer.create(draft, in: reference(source), accountID: source.accountID,
-                                              provider: provider(for: source.accountID), calendar: calendar)
+            await writer.create(draft, in: reference(source), accountID: source.accountID)
         }
-        reload()
-        return outcome
+        saved()
     }
 
-    @discardableResult
-    func delete(_ occurrence: EventOccurrence, scope: WriteScope) async throws -> EventWriter.Outcome {
+    func delete(_ occurrence: EventOccurrence, scope: WriteScope) async throws {
         guard let source = sources[occurrence.sourceID], let event = event(id: occurrence.eventID) else { throw CalendarSyncError.readOnly }
-        let outcome = try await writer.delete(event, scope: Self.editScope(scope, occurrence: occurrence, event: event, calendar: calendar),
-                                              in: reference(source), accountID: source.accountID,
-                                              provider: provider(for: source.accountID), calendar: calendar)
+        try checkCanSend(source.accountID)
+        await writer.delete(event, scope: Self.editScope(scope, occurrence: occurrence, event: event, calendar: calendar),
+                            in: reference(source), accountID: source.accountID)
+        saved()
+    }
+
+    /// An account that must be connected again would hold the change unsent with no word, so it
+    /// is refused here, in the editor, as before.
+    private func checkCanSend(_ accountID: String) throws {
+        if accounts.first(where: { $0.id == accountID })?.status == .needsReauth { throw CalendarSyncError.needsReauth }
+        _ = try provider(for: accountID)
+    }
+
+    /// Shows a change just saved, then sends it.
+    private func saved() {
         reload()
-        return outcome
+        Task {
+            try? await Task.sleep(for: Self.unsentGrace)
+            updateUnsentShown()
+        }
+        Task { await sendWaitingWrites() }
+    }
+
+    /// Sends what waits and brings the accounts it reached back in, behind any sync running.
+    func sendWaitingWrites() async {
+        guard networkReachable else { return }
+        let reached = await sendUnsentWrites()
+        // Sent or refused shows now, not after the sync queued behind others.
+        reload()
+        await serially { [self] in
+            for accountID in reached { await sync(accountID) }
+            reload()
+        }
+    }
+
+    private func updateUnsentShown() {
+        let now = Date.now
+        showsUnsentWrites = unsentWrites.contains {
+            isOffline || $0.isFailed || now.timeIntervalSince($0.createdAt) >= Double(Self.unsentGrace.components.seconds)
+        }
+        if !showsUnsentWrites { showsUnsentList = false }
+    }
+
+    struct WriteFailure: Equatable {
+        let id = UUID()
+        let message: String
+    }
+
+    /// Raises the toast for changes refused since the queue was last read.
+    private func noteNewFailures() {
+        let failed = unsentWrites.filter(\.isFailed)
+        defer { knownFailures = Set(failed.map(\.id)) }
+        guard let known = knownFailures else { return }
+        let fresh = failed.filter { !known.contains($0.id) }
+        guard let first = fresh.first else { return }
+        let title = first.draft?.title ?? first.event?.title ?? ""
+        newFailure = WriteFailure(message: fresh.count == 1
+            ? "\(title.isEmpty ? "제목 없는" : "'\(title)'") 일정을 캘린더에 보내지 못했어요."
+            : "일정 \(fresh.count)건을 캘린더에 보내지 못했어요.")
+    }
+
+    #if DEBUG
+    /// For `WriteCheck`: sends until nothing that can go now still waits.
+    func settleWrites() async {
+        for _ in 0..<50 {
+            await sendWaitingWrites()
+            if await !writer.pending.contains(where: { $0.status == .waiting }) { return }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+    #endif
+
+    /// Clears the toast, unless a newer one took its place meanwhile.
+    func dismissFailure(_ failure: WriteFailure) {
+        if newFailure == failure { newFailure = nil }
     }
 
     /// Gives a refused change another go on the next round.
     func retryWrite(_ id: UUID) {
         Task {
             await writer.retry(id)
+            // Refused again, it is news again.
+            knownFailures?.remove(id)
             reload()
             await syncAll()
         }
@@ -638,9 +721,10 @@ final class CalendarController {
         RemoteCalendar.Reference(sourceID: source.id, remoteID: source.remoteID, timeZone: source.timeZone)
     }
 
-    /// Sends the queue and leaves the accounts it reached for the sync that follows.
-    private func sendUnsentWrites() async {
-        _ = await writer.flush(calendar: calendar) { [weak self] accountID in
+    /// Sends the queue and returns the accounts it reached, for the sync that follows.
+    @discardableResult
+    private func sendUnsentWrites() async -> [String] {
+        await writer.flush(calendar: calendar) { [weak self] accountID in
             guard let self else { throw CalendarSyncError.offline }
             return try await MainActor.run { try self.provider(for: accountID) }
         }

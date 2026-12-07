@@ -262,7 +262,7 @@ extension AppModel {
         } else if state.question != nil {
             state.question = nil
             popover = state
-        } else if case .editor(let editor) = state.content, editor.isDirty, editor.phase != .saving, editor.phase != .refreshing {
+        } else if case .editor(let editor) = state.content, editor.isDirty, editor.phase != .saving {
             state.question = .discard
             popover = state
         } else if case .editor(let editor) = state.content, editor.phase == .saving {

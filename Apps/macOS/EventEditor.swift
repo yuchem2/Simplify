@@ -54,11 +54,7 @@ final class EventEditorModel {
     enum Phase: Equatable {
         case editing
         case saving
-        /// Written; waiting for the account's sync to bring it onto the calendar. Esc may close.
-        case refreshing
         case failed(String)
-        /// The event changed somewhere else first.
-        case conflict
     }
 
     /// How the 반복 종료 row reads: 안 함, 날짜, 횟수.
@@ -110,8 +106,6 @@ final class EventEditorModel {
     private(set) var initial: Fields
     var fields: Fields
     var phase = Phase.editing
-    /// The event was deleted elsewhere; there is nothing left to save to.
-    var isGone = false
 
     init(editing occurrence: EventOccurrence, event: EventSnapshot, calendar: Calendar) {
         self.occurrence = occurrence
@@ -251,7 +245,7 @@ final class EventEditorModel {
         calendar.date(byAdding: .month, value: 1, to: calendar.startOfDay(for: start))!
     }
 
-    var canSave: Bool { problem == nil && phase != .saving && phase != .refreshing && !isGone && (isNew || isDirty) }
+    var canSave: Bool { problem == nil && phase != .saving && (isNew || isDirty) }
 
     // MARK: Saving
 
@@ -368,7 +362,7 @@ struct EventEditorView: View {
 
     private enum Field: Hashable { case title, count, location, notes }
 
-    private var locked: Bool { editor.phase == .saving || editor.phase == .refreshing }
+    private var locked: Bool { editor.phase == .saving }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -542,9 +536,7 @@ struct EventEditorView: View {
         switch editor.phase {
         case .failed(let reason):
             NoticeBar(reason, title: "저장하지 못했어요.", tone: .warning)
-        case .conflict:
-            NoticeBar("이 일정이 다른 기기에서 먼저 바뀌었어요. 새로 불러온 뒤 다시 고쳐 주세요.", title: "다른 곳에서 바뀌었어요.", tone: .warning)
-        case .editing, .saving, .refreshing:
+        case .editing, .saving:
             if calendars.isOffline {
                 NoticeBar("지금은 인터넷에 연결되어 있지 않아요. 저장하면 이 Mac에 맡겨 두었다가 연결되면 보내요.", tone: .info, icon: "wifi.slash")
             }
@@ -562,25 +554,20 @@ struct EventEditorView: View {
             if locked {
                 HStack(spacing: Metrics.spaceS) {
                     ProgressView().controlSize(.small)
-                    Text(editor.phase == .saving ? "저장하는 중…" : "달력에 반영하는 중…")
+                    Text("저장하는 중…")
                 }
                 .textStyle(.cell)
                 .foregroundStyle(.inkSoft)
-            } else if editor.phase != .conflict, let problem = editor.problem, problem != editor.endProblem, editor.isNew || editor.isDirty {
+            } else if let problem = editor.problem, problem != editor.endProblem, editor.isNew || editor.isDirty {
                 Text(problem).textStyle(.cell).foregroundStyle(.inkSoft).lineLimit(1)
             }
-            if editor.phase == .conflict {
-                Button("닫기") { model.popover = nil }.buttonStyle(DrawnButtonStyle())
-                Button("새로 불러오기") { reloadAfterConflict() }.buttonStyle(DrawnButtonStyle(.primary))
-            } else {
-                Button("취소") { model.requestClosePopover() }
-                    .buttonStyle(DrawnButtonStyle())
-                    .disabled(locked)
-                Button(editor.phase == .editing ? "저장" : "다시 저장") { save() }
-                    .buttonStyle(DrawnButtonStyle(.primary))
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!editor.canSave)
-            }
+            Button("취소") { model.requestClosePopover() }
+                .buttonStyle(DrawnButtonStyle())
+                .disabled(locked)
+            Button(editor.phase == .editing ? "저장" : "다시 저장") { save() }
+                .buttonStyle(DrawnButtonStyle(.primary))
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!editor.canSave)
         }
     }
 
@@ -595,46 +582,25 @@ struct EventEditorView: View {
             EventActions.save(editor, scope: .allOccurrences, model: model, calendars: calendars)
         }
     }
-
-    /// Syncs the event's account again, then edits the event as it is now; it may have moved or be gone.
-    private func reloadAfterConflict() {
-        guard let occurrence = editor.occurrence else { return }
-        editor.phase = .saving
-        Task {
-            await calendars.resync(sourceID: occurrence.sourceID)
-            let fresh = calendars.slots.values.joined().map(\.occurrence).first { $0.id == occurrence.id }
-            if let fresh, model.edit(fresh, calendars: calendars) { return }
-            editor.isGone = true
-            editor.phase = .failed(calendars.event(id: occurrence.eventID) == nil
-                ? "이 일정은 다른 곳에서 지워졌어요."
-                : "이 일정은 다른 곳에서 날짜나 시간이 바뀌었어요. 닫은 뒤 달력에서 다시 열어 주세요.")
-        }
-    }
 }
 
 /// Saving and deleting, shared by the editor and the questions over it.
 @MainActor
 enum EventActions {
-    /// `failureAnchor`: a save with no popover of its own (an event dragged to another day) opens
-    /// the editor there when it fails, so the failure shows and the save can be tried again.
+    /// The change shows at once and goes to the calendar behind the screen; one the calendar
+    /// refuses comes back as a toast and waits in 보내지 못한 일정. `failureAnchor`: a save with no
+    /// popover of its own (an event dragged to another day) opens the editor there when it cannot
+    /// be saved at all, so the failure shows and the save can be tried again.
     static func save(_ editor: EventEditorModel, scope: CalendarController.WriteScope, model: AppModel, calendars: CalendarController,
                      failureAnchor: String? = nil) {
         model.popover?.question = nil
         editor.phase = .saving
         Task {
             do {
-                let outcome = try await calendars.save(editor, scope: scope)
+                try await calendars.save(editor, scope: scope)
                 calendars.rememberSource(editor.fields.sourceID)
-                // A written change is not in the queue, so it shows once the account syncs; a queued one shows at once.
-                if outcome == .saved {
-                    editor.phase = .refreshing
-                    await calendars.resync(sourceID: editor.fields.sourceID)
-                }
-                // Only this editor's popover: Esc may have closed it while it refreshed.
+                // Only this editor's popover: another may have opened meanwhile.
                 if case .editor(let shown)? = model.popover?.content, shown === editor { model.popover = nil }
-            } catch CalendarSyncError.conflict {
-                editor.phase = .conflict
-                showFailure(of: editor, at: failureAnchor, model: model)
             } catch {
                 editor.phase = .failed(error.eventWriteMessage)
                 showFailure(of: editor, at: failureAnchor, model: model)
@@ -789,10 +755,8 @@ struct EventQuestionView: View {
         let scope = isRepeating ? chosenScope : .allOccurrences
         Task {
             do {
-                let outcome = try await calendars.delete(occurrence, scope: scope)
-                // Written: Esc may close now, and the event leaves the calendar with the account's sync.
+                try await calendars.delete(occurrence, scope: scope)
                 model.popover?.isBusy = false
-                if outcome == .saved { await calendars.resync(sourceID: occurrence.sourceID) }
                 if model.popover?.occurrence?.id == occurrence.id {
                     model.selectedEventID = nil
                     model.popover = nil

@@ -63,9 +63,10 @@ enum WriteCheck {
         }
         func save(_ editor: EventEditorModel, _ scope: CalendarController.WriteScope, _ what: String) async -> Bool {
             do {
-                let outcome = try await calendars.save(editor, scope: scope)
+                try await calendars.save(editor, scope: scope)
+                await calendars.settleWrites()
                 await calendars.resync(sourceID: source.id)
-                log("      \(what): \(outcome)")
+                log("      \(what)")
                 return true
             } catch {
                 log("FAIL  \(what): \(error.eventWriteMessage)")
@@ -74,9 +75,10 @@ enum WriteCheck {
         }
         func delete(_ occurrence: EventOccurrence, _ scope: CalendarController.WriteScope, _ what: String) async {
             do {
-                let outcome = try await calendars.delete(occurrence, scope: scope)
+                try await calendars.delete(occurrence, scope: scope)
+                await calendars.settleWrites()
                 await calendars.resync(sourceID: source.id)
-                log("      \(what): \(outcome)")
+                log("      \(what)")
             } catch {
                 log("FAIL  \(what): \(error.eventWriteMessage)")
             }
