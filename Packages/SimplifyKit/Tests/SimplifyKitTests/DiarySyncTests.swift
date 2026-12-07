@@ -279,9 +279,9 @@ struct DiarySyncTests {
         #expect(texts == ["2026-11-03": ["저쪽 글", "둘째"], "2026-11-04": ["4일에 새로", "4일 회의록"]])
         // Its text grew out of this one; the name it has here is newer than its file.
         #expect(result.notes.first { $0.id == id }?.title == "회의록")
-        // Written back as format 2.
+        // Written back in the current format.
         let written = try SyncFile(device: "A", data: result).encoded()
-        #expect(String(decoding: written, as: UTF8.self).contains(#""format":2"#))
+        #expect(String(decoding: written, as: UTF8.self).contains(#""format":3"#))
     }
 
     // MARK: Settings
@@ -332,8 +332,8 @@ struct DiarySyncTests {
         let file = SyncFile(device: "A", data: SyncSnapshot(todos: [todo(UUID(), "할 일", at: 1)]))
         let data = try file.encoded()
         #expect(SyncFile.decode(data) == .file(file))
-        let newer = Data(#"{"format":3,"device":"A","everything":"else"}"#.utf8)
-        #expect(SyncFile.decode(newer) == .unknownFormat(3))
+        let newer = Data(#"{"format":4,"device":"A","everything":"else"}"#.utf8)
+        #expect(SyncFile.decode(newer) == .unknownFormat(4))
         #expect(SyncFile.decode(Data("아님".utf8)) == .unreadable)
 
         let folder = try temporaryFolder()
@@ -343,7 +343,7 @@ struct DiarySyncTests {
         #expect(throws: DiarySync.Failure.newerFormat) { try DiarySync.write(data, to: url, presenter: nil) }
         #expect(try Data(contentsOf: url) == newer)
         try newer.write(to: folder.appending(path: "B.json"))
-        #expect(try DiarySync.readOthers(in: folder, except: "C.json", unlessUnchangedFrom: nil, presenter: nil)?.files.isEmpty == true)
+        #expect(try DiarySync.readOthers(in: folder, except: "C", unlessUnchangedFrom: nil, presenter: nil)?.files.isEmpty == true)
     }
 
     // MARK: The store
@@ -444,7 +444,7 @@ struct DiarySyncTests {
         let item = try #require(try Todos.add("A의 할 일", to: day(3), in: storeA.mainContext))
         SyncedSettings.set(.int(2), forKey: SharedSettings.firstWeekday, in: defaultsA)
         try await a.sync()
-        #expect(FileManager.default.fileExists(atPath: a.ownFile.path))
+        #expect(SyncPart.allCases.allSatisfy { FileManager.default.fileExists(atPath: a.ownFolder.appending(path: $0.fileName).path) })
 
         let applied = try #require(try await b.sync())
         let contextB = ModelContext(storeB)
@@ -488,6 +488,85 @@ struct DiarySyncTests {
         #expect(try memo(0) == "덧붙인 줄")
         try await c.sync(); try await b.sync(); try await a.sync(force: true)
         #expect(try (0..<3).map(memo) == ["덧붙인 줄", "덧붙인 줄", "덧붙인 줄"])
+    }
+
+    // MARK: Format 3: a folder of parts per device
+
+    @Test func onlyTheChangedPartIsWrittenAgain() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SimplifyStore.makeContainer(inMemory: true)
+        let a = DiarySync(folder: folder, container: store, defaults: WidgetStoreTests().defaults())
+        try Memos.save(AttributedString("메모"), for: day(3), in: store.mainContext)
+        let item = try #require(try Todos.add("할 일", to: day(3), in: store.mainContext))
+        try await a.push()
+        // Gone from the folder, so a write would bring it back.
+        let notes = a.ownFolder.appending(path: SyncPart.notes.fileName), settings = a.ownFolder.appending(path: SyncPart.settings.fileName)
+        try FileManager.default.removeItem(at: notes)
+        try FileManager.default.removeItem(at: settings)
+        let todos = a.ownFolder.appending(path: SyncPart.todos.fileName)
+        let before = try Data(contentsOf: todos)
+
+        try Todos.setDone(item.id, true, in: store.mainContext)
+        try await a.push()
+        #expect(try Data(contentsOf: todos) != before)
+        #expect(!FileManager.default.fileExists(atPath: notes.path))
+        #expect(!FileManager.default.fileExists(atPath: settings.path))
+    }
+
+    @Test func aFormatTwoFileIsTakenInAndReplaced() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SimplifyStore.makeContainer(inMemory: true)
+        let defaults = WidgetStoreTests().defaults()
+        let a = DiarySync(folder: folder, container: store, defaults: defaults)
+        // Another device still on format 2, and this device's own file from before.
+        let other = UUID().uuidString
+        try FileManager.default.createDirectory(at: a.folder, withIntermediateDirectories: true)
+        let old = SyncFile(device: other, data: SyncSnapshot(todos: [todo(UUID(), "옛 기기의 할 일", at: 1)]))
+        try old.encoded().write(to: a.folder.appending(path: other + ".json"))
+        try SyncFile(device: a.deviceID, data: SyncSnapshot()).encoded().write(to: a.oldFile)
+
+        try await a.sync()
+        #expect(try Todos.entries(for: day(3), in: ModelContext(store)).map(\.title) == ["옛 기기의 할 일"])
+        #expect(!FileManager.default.fileExists(atPath: a.oldFile.path))
+        #expect(FileManager.default.fileExists(atPath: a.folder.appending(path: other + ".json").path))
+
+        // Once that device has a folder, its old file is no longer read.
+        let renamed = SyncFile(device: other, data: SyncSnapshot(todos: [todo(old.data.todos[0].id, "새 이름", at: 2)]))
+        try FileManager.default.createDirectory(at: a.folder.appending(path: other), withIntermediateDirectories: true)
+        for part in SyncPart.allCases {
+            try SyncFile(device: other, data: part.slice(renamed.data)).encoded()
+                .write(to: a.folder.appending(path: other).appending(path: part.fileName))
+        }
+        let found = try #require(try DiarySync.readOthers(in: a.folder, except: a.deviceID, unlessUnchangedFrom: nil, presenter: nil))
+        #expect(found.files.map(\.data.todos) == [renamed.data.todos])
+        #expect(found.fingerprint.keys.sorted() == SyncPart.allCases.map { other + "/" + $0.fileName }.sorted())
+    }
+
+    @Test func aDeviceWithAPartOnItsWayWaits() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let other = UUID().uuidString, inside = folder.appending(path: other)
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        let data = SyncSnapshot(todos: [todo(UUID(), "할 일", at: 1)])
+        try SyncFile(device: other, data: data).encoded().write(to: inside.appending(path: SyncPart.todos.fileName))
+        try SyncFile(device: other, data: SyncSnapshot()).encoded().write(to: inside.appending(path: SyncPart.settings.fileName))
+        // Not here yet, and then an older iCloud Drive's stand-in for it.
+        #expect(try DiarySync.readOthers(in: folder, except: "C", unlessUnchangedFrom: nil, presenter: nil)?.files.isEmpty == true)
+        try Data().write(to: inside.appending(path: ".notes.json.icloud"))
+        #expect(try DiarySync.readOthers(in: folder, except: "C", unlessUnchangedFrom: nil, presenter: nil)?.files.isEmpty == true)
+
+        try FileManager.default.removeItem(at: inside.appending(path: ".notes.json.icloud"))
+        try SyncFile(device: other, data: SyncSnapshot()).encoded().write(to: inside.appending(path: SyncPart.notes.fileName))
+        // The attachments and other folders are no device.
+        try FileManager.default.createDirectory(at: folder.appending(path: "Attachments").appending(path: UUID().uuidString), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder.appending(path: "메모"), withIntermediateDirectories: true)
+        let found = try DiarySync.readOthers(in: folder, except: "C", unlessUnchangedFrom: nil, presenter: nil)
+        #expect(found?.files == [SyncFile(device: other, data: data)])
+        // A part copied under another device's name is not taken in, nor the rest of that device.
+        try SyncFile(device: "C", data: SyncSnapshot()).encoded().write(to: inside.appending(path: SyncPart.notes.fileName))
+        #expect(try DiarySync.readOthers(in: folder, except: "C", unlessUnchangedFrom: nil, presenter: nil)?.files.isEmpty == true)
     }
 
     @Test func aMemoWrittenAgainOutlivesItsDeletion() throws {

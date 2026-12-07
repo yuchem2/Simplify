@@ -122,7 +122,8 @@ public struct SyncDeletion: Codable, Hashable, Sendable {
     var id: String { "\(kind.rawValue)|\(key)" }
 }
 
-/// Everything one device shares: its memos, ToDos, links, tombstones and shared settings.
+/// Everything one device shares: its memos, ToDos, links, tombstones and shared settings. Empty
+/// lists are left out of the file (format 3 splits them across files), and missing ones read as empty.
 public struct SyncSnapshot: Codable, Hashable, Sendable {
     public var notes: [SyncNote]
     public var todos: [SyncTodo]
@@ -140,6 +141,28 @@ public struct SyncSnapshot: Codable, Hashable, Sendable {
         self.settings = settings
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case notes, todos, links, deletions, settings
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        notes = try c.decodeIfPresent([SyncNote].self, forKey: .notes) ?? []
+        todos = try c.decodeIfPresent([SyncTodo].self, forKey: .todos) ?? []
+        links = try c.decodeIfPresent([SyncLink].self, forKey: .links) ?? []
+        deletions = try c.decodeIfPresent([SyncDeletion].self, forKey: .deletions) ?? []
+        settings = try c.decodeIfPresent([String: SyncSetting].self, forKey: .settings) ?? [:]
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if !notes.isEmpty { try c.encode(notes, forKey: .notes) }
+        if !todos.isEmpty { try c.encode(todos, forKey: .todos) }
+        if !links.isEmpty { try c.encode(links, forKey: .links) }
+        if !deletions.isEmpty { try c.encode(deletions, forKey: .deletions) }
+        if !settings.isEmpty { try c.encode(settings, forKey: .settings) }
+    }
+
     var withoutHistory: SyncSnapshot {
         var copy = self
         for index in copy.notes.indices { copy.notes[index].history = [] }
@@ -154,19 +177,52 @@ public struct SyncSnapshot: Codable, Hashable, Sendable {
                      deletions: deletions.sorted { $0.id < $1.id },
                      settings: settings)
     }
+
+    /// One device's parts put back together.
+    static func joining(_ parts: [SyncSnapshot]) -> SyncSnapshot {
+        parts.reduce(into: SyncSnapshot()) { whole, part in
+            whole.notes += part.notes
+            whole.todos += part.todos
+            whole.links += part.links
+            whole.deletions += part.deletions
+            whole.settings.merge(part.settings) { _, new in new }
+        }
+    }
 }
 
-/// One device's file in the sync folder, `Simplify Sync/<device id>.json`. Each device writes
-/// only its own and reads the others'.
+/// Format 3 keeps a device's records in three files in a folder named after it,
+/// `Simplify Sync/<device id>/<part>.json`, so a change rewrites only its own file.
+public enum SyncPart: String, CaseIterable, Sendable {
+    /// Memos and their tombstones.
+    case notes
+    /// ToDos, links and their tombstones.
+    case todos
+    case settings
+
+    public var fileName: String { rawValue + ".json" }
+
+    /// What of `snapshot` goes in this part's file.
+    func slice(_ snapshot: SyncSnapshot) -> SyncSnapshot {
+        switch self {
+        case .notes: SyncSnapshot(notes: snapshot.notes, deletions: snapshot.deletions.filter { $0.kind == .note })
+        case .todos: SyncSnapshot(todos: snapshot.todos, links: snapshot.links, deletions: snapshot.deletions.filter { $0.kind != .note })
+        case .settings: SyncSnapshot(settings: snapshot.settings)
+        }
+    }
+}
+
+/// One file in the sync folder: in format 3 one part of a device's records
+/// (`Simplify Sync/<device id>/<part>.json`, `SyncPart`), before that all of them
+/// (`Simplify Sync/<device id>.json`). Each device writes only its own and reads the others'.
 public struct SyncFile: Codable, Hashable, Sendable {
     /// Bumped whenever the shape changes in a way an older version cannot read. A file of a format
     /// this version does not know is neither read nor written over. Format 2 matches memos by id,
     /// so a period can have several, and gives them a title and a creation time; format 1 matched
-    /// them by period.
-    public static let currentFormat = 2
-    /// Formats this version reads: format 1 files (another device still on an older version) are
-    /// taken in with each memo as it is, matched by its id.
-    public static let readableFormats: Set<Int> = [1, 2]
+    /// them by period. Format 3 splits a device's file into parts (`SyncPart`).
+    public static let currentFormat = 3
+    /// Formats this version reads: a whole-device file of format 1 or 2 (a device still on an
+    /// older version) is taken in as one device, each memo matched by its id.
+    public static let readableFormats: Set<Int> = [1, 2, 3]
 
     public var format: Int
     public var device: String

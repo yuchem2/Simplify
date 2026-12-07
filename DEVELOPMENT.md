@@ -35,7 +35,7 @@ Debug 빌드에는 위젯을 넣지 않아요. 위젯이 들어 있는 개발 �
 | `Packages/SimplifyKit` | 앱·위젯·나중의 iOS 앱이 함께 쓰는 코드 |
 | `design` | 디자인 토큰(`tokens.json`)과 앱 아이콘 원본 |
 
-제품 방향과 원칙은 [PRODUCT.md](PRODUCT.md), 디자인 기준은 [DESIGN.md](DESIGN.md)에 있어요.
+제품 방향과 원칙은 [PRODUCT.md](PRODUCT.md), 디자인 기준은 [DESIGN.md](DESIGN.md), 기기 사이 동기화 파일 형식은 [docs/SYNC_FORMAT.md](docs/SYNC_FORMAT.md)에 있어요.
 
 ## 테스트
 

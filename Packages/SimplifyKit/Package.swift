@@ -9,6 +9,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "SimplifyKit", resources: [.process("Resources")]),
-        .testTarget(name: "SimplifyKitTests", dependencies: ["SimplifyKit"]),
+        .testTarget(name: "SimplifyKitTests", dependencies: ["SimplifyKit"], resources: [.copy("Fixtures")]),
     ]
 )

@@ -4,9 +4,10 @@ import SwiftData
 /// Keeps the diary store and the shared settings in step with other devices through a folder the
 /// person picked, normally in iCloud Drive (stage 9; a free developer account has no CloudKit).
 ///
-/// Each device writes `Simplify Sync/<its id>.json` and only reads the others' files. A pass reads
-/// them, joins them into the store (`SyncMerge`) and writes this device's file again, so the next
-/// device to look finds everything this one knows.
+/// Each device writes its own folder, `Simplify Sync/<its id>/` with one file per `SyncPart`, and
+/// only reads the others'. A pass reads them, joins them into the store (`SyncMerge`) and writes
+/// this device's files again, each only when it changed, so the next device to look finds
+/// everything this one knows. A device still on format 2 keeps one file, `<its id>.json`.
 @MainActor
 public final class DiarySync {
     public static let folderName = "Simplify Sync"
@@ -29,9 +30,10 @@ public final class DiarySync {
     private let container: ModelContainer
     /// The shared settings, and this device's own sync state beside them.
     private let defaults: UserDefaults
-    /// The bytes last written, so an unchanged file is not written again.
-    private var lastWritten: Data?
-    /// The other devices' files as last taken in (name → modified), so an unchanged folder is not read again.
+    /// The bytes last written per part, so an unchanged file is not written again.
+    private var lastWritten: [SyncPart: Data] = [:]
+    /// The other devices' files as last taken in (`<id>.json` or `<id>/<part>.json` → modified), so an
+    /// unchanged folder is not read again.
     private var lastSeen: [String: Date]?
     private var watcher: SyncFolderWatcher?
 
@@ -64,7 +66,10 @@ public final class DiarySync {
         defaults.removeObject(forKey: lastSyncedKey)
     }
 
-    public var ownFile: URL { folder.appending(path: deviceID + ".json") }
+    /// This device's files, one per `SyncPart`.
+    public var ownFolder: URL { folder.appending(path: deviceID, directoryHint: .isDirectory) }
+    /// This device's format 2 file, removed once its parts are written.
+    var oldFile: URL { folder.appending(path: deviceID + ".json") }
 
     static func history(in defaults: UserDefaults) -> [String: [String]] {
         defaults.dictionary(forKey: historyKey) as? [String: [String]] ?? [:]
@@ -84,7 +89,7 @@ public final class DiarySync {
 
     // MARK: Passes
 
-    /// Reads the other devices' files, takes in what they changed, and writes this device's file.
+    /// Reads the other devices' files, takes in what they changed, and writes this device's files.
     /// `prepare` runs just before the store is read (to save letters still being typed); returning
     /// false puts the pass off, taking in and writing nothing, and the result is nil. `took` runs
     /// right after the store changed, before anything else can, so the screen shows the new
@@ -93,7 +98,7 @@ public final class DiarySync {
     @discardableResult
     public func sync(now: Date = .now, force: Bool = false, prepare: () -> Bool = { true },
                      took: (SyncRecords.Applied) -> Void = { _ in }) async throws -> SyncRecords.Applied? {
-        let folder = folder, own = ownFile.lastPathComponent, seen = force ? nil : lastSeen, presenter = watcher
+        let folder = folder, own = deviceID, seen = force ? nil : lastSeen, presenter = watcher
         let found = try await Task.detached { try Self.readOthers(in: folder, except: own, unlessUnchangedFrom: seen, presenter: presenter) }.value
         var applied = SyncRecords.Applied()
         if let found {
@@ -119,35 +124,40 @@ public final class DiarySync {
         return applied
     }
 
-    /// Writes this device's file if what it shares changed since the last write.
+    /// Writes this device's files that changed since the last write.
     public func push() async throws {
-        guard let (data, history) = try fileToWrite() else { return }
-        let url = ownFile, presenter = watcher
-        try await Task.detached { try Self.write(data, to: url, presenter: presenter) }.value
-        wrote(data, history)
+        guard let (parts, history) = try filesToWrite() else { return }
+        let own = ownFolder, old = oldFile, presenter = watcher
+        try await Task.detached { try Self.write(parts, in: own, replacing: old, presenter: presenter) }.value
+        wrote(parts, history)
     }
 
     /// `push` without leaving the main thread, for the app quitting.
     public func pushNow() throws {
-        guard let (data, history) = try fileToWrite() else { return }
-        try Self.write(data, to: ownFile, presenter: watcher)
-        wrote(data, history)
+        guard let (parts, history) = try filesToWrite() else { return }
+        try Self.write(parts, in: ownFolder, replacing: oldFile, presenter: watcher)
+        wrote(parts, history)
     }
 
-    /// This device's file as it would be written now, or nil when it is what was written last.
-    /// Each memo's text joins its history as it goes out: later edits here grow out of it.
-    private func fileToWrite() throws -> (Data, [String: [String]])? {
+    /// This device's files as they would be written now, only those that differ from what was
+    /// written last; nil when none does. Each memo's text joins its history as it goes out: later
+    /// edits here grow out of it.
+    private func filesToWrite() throws -> ([SyncPart: Data], [String: [String]])? {
         var snapshot = try local()
         for index in snapshot.notes.indices {
             snapshot.notes[index].history = SyncMerge.remembered(snapshot.notes[index].history + [SyncMerge.digest(snapshot.notes[index].body)])
         }
-        let data = try SyncFile(device: deviceID, data: snapshot).encoded()
-        guard data != lastWritten else { return nil }
-        return (data, Dictionary(snapshot.notes.map { ($0.key, $0.history) }, uniquingKeysWith: { a, _ in a }))
+        var parts: [SyncPart: Data] = [:]
+        for part in SyncPart.allCases {
+            let data = try SyncFile(device: deviceID, data: part.slice(snapshot)).encoded()
+            if data != lastWritten[part] { parts[part] = data }
+        }
+        guard !parts.isEmpty else { return nil }
+        return (parts, Dictionary(snapshot.notes.map { ($0.key, $0.history) }, uniquingKeysWith: { a, _ in a }))
     }
 
-    private func wrote(_ data: Data, _ history: [String: [String]]) {
-        lastWritten = data
+    private func wrote(_ parts: [SyncPart: Data], _ history: [String: [String]]) {
+        lastWritten.merge(parts) { _, new in new }
         // What was written joins what is stored (a merge may have added to it meanwhile); memos
         // not in the file are gone and lose theirs.
         var stored = Self.history(in: defaults)
@@ -158,8 +168,8 @@ public final class DiarySync {
     // MARK: Watching
 
     /// Calls `onChange` when something in the folder changes: another device's file arriving
-    /// through iCloud Drive, or a file put there by hand. This device's own writes are reported by
-    /// the folder watch too; the pass that follows finds the other files unchanged and reads nothing.
+    /// through iCloud Drive, or a file or device folder put there by hand. A file changed by hand
+    /// inside a device folder is only seen on the next pass (Simplify coming to the front).
     public func startWatching(_ onChange: @escaping @MainActor () -> Void) {
         stopWatching()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -182,45 +192,102 @@ public final class DiarySync {
         var fingerprint: [String: Date]
     }
 
-    /// The other devices' files, or nil when the folder holds the same files as `lastSeen`. Files
-    /// iCloud Drive has not brought down yet are asked for and skipped this time.
+    /// The other devices' files, each device's parts joined into one, or nil when the folder holds
+    /// the same files as `lastSeen`. A device with a folder is read from it, and its format 2 file
+    /// is left out. Files iCloud Drive has not brought down yet are asked for, and a device with a
+    /// part still on its way (or not there at all: all three are always written) waits for the
+    /// next pass whole, as does one with a part that cannot be read: half of one is not taken in.
     nonisolated static func readOthers(in folder: URL, except own: String, unlessUnchangedFrom lastSeen: [String: Date]?,
                                        presenter: SyncFolderWatcher?) throws -> Found? {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .ubiquitousItemDownloadingStatusKey]
-        var fingerprint: [String: Date] = [:]
-        var readable: [URL] = []
-        for url in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) {
-            let name = url.lastPathComponent
+        var folders: Set<String> = [], oldFiles: Set<String> = []
+        for name in try fm.contentsOfDirectory(atPath: folder.path) {
             // An older iCloud Drive leaves `.<name>.icloud` in place of a file not downloaded.
-            if name.hasPrefix("."), name.hasSuffix(".json.icloud") {
-                let real = String(name.dropFirst().dropLast(".icloud".count))
-                if real != own { try? fm.startDownloadingUbiquitousItem(at: folder.appending(path: real)) }
-                continue
+            if name.hasPrefix(".") {
+                if name.hasSuffix(".json.icloud") { oldFiles.insert(String(name.dropFirst().dropLast(".json.icloud".count))) }
+            } else if name.hasSuffix(".json") {
+                oldFiles.insert(String(name.dropLast(".json".count)))
+            } else if UUID(uuidString: name) != nil {
+                folders.insert(name)
             }
-            guard name.hasSuffix(".json"), name != own else { continue }
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            if values?.ubiquitousItemDownloadingStatus == .notDownloaded {
-                try? fm.startDownloadingUbiquitousItem(at: url)
-                continue
+        }
+        folders.remove(own)
+        oldFiles.remove(own)
+        oldFiles.subtract(folders)
+
+        var fingerprint: [String: Date] = [:]
+        var readable: [String: [URL]] = [:]
+        for device in oldFiles {
+            let url = folder.appending(path: device + ".json")
+            guard case .here(let modified) = presence(of: url) else { continue }
+            fingerprint[url.lastPathComponent] = modified
+            readable[device] = [url]
+        }
+        for device in folders {
+            var urls: [URL] = [], waiting = false
+            for part in SyncPart.allCases {
+                let url = folder.appending(path: device, directoryHint: .isDirectory).appending(path: part.fileName)
+                switch presence(of: url) {
+                case .here(let modified):
+                    fingerprint[device + "/" + part.fileName] = modified
+                    urls.append(url)
+                case .coming, .absent: waiting = true
+                }
             }
-            fingerprint[name] = values?.contentModificationDate ?? .distantPast
-            readable.append(url)
+            if !waiting { readable[device] = urls }
         }
         if let lastSeen, lastSeen == fingerprint { return nil }
+
         var files: [SyncFile] = []
-        for url in readable {
-            var data: Data?
-            var error: NSError?
-            NSFileCoordinator(filePresenter: presenter).coordinate(readingItemAt: url, options: [], error: &error) { data = try? Data(contentsOf: $0) }
-            // Another device's id only: a copy of this device's file under another name is not taken in.
-            if let data, case .file(let file) = SyncFile.decode(data), file.device + ".json" != own { files.append(file) }
+        for (device, urls) in readable {
+            var parts: [SyncSnapshot] = []
+            for url in urls {
+                var data: Data?
+                var error: NSError?
+                NSFileCoordinator(filePresenter: presenter).coordinate(readingItemAt: url, options: [], error: &error) { data = try? Data(contentsOf: $0) }
+                // Only that device's own: a copy of this device's file under another name is not taken in.
+                guard let data, case .file(let file) = SyncFile.decode(data), file.device == device else { break }
+                parts.append(file.data)
+            }
+            if parts.count == urls.count { files.append(SyncFile(device: device, data: SyncSnapshot.joining(parts))) }
         }
         return Found(files: files, fingerprint: fingerprint)
     }
 
-    /// Replaces this device's file in one step. A file there in a format this version does not
+    private enum Presence { case here(modified: Date), coming, absent }
+
+    /// Whether a file is here to read; one iCloud Drive has not brought down yet is asked for.
+    nonisolated private static func presence(of url: URL) -> Presence {
+        let fm = FileManager.default
+        let placeholder = url.deletingLastPathComponent().appending(path: "." + url.lastPathComponent + ".icloud")
+        if fm.fileExists(atPath: placeholder.path) {
+            try? fm.startDownloadingUbiquitousItem(at: url)
+            return .coming
+        }
+        guard fm.fileExists(atPath: url.path) else { return .absent }
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .ubiquitousItemDownloadingStatusKey])
+        if values?.ubiquitousItemDownloadingStatus == .notDownloaded {
+            try? fm.startDownloadingUbiquitousItem(at: url)
+            return .coming
+        }
+        return .here(modified: values?.contentModificationDate ?? .distantPast)
+    }
+
+    /// Writes this device's changed parts into its folder, then removes its format 2 file. That
+    /// one is no longer read once the folder is there, so failing to remove it is no failure.
+    nonisolated static func write(_ parts: [SyncPart: Data], in own: URL, replacing old: URL, presenter: SyncFolderWatcher?) throws {
+        for (part, data) in parts.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            try write(data, to: own.appending(path: part.fileName), presenter: presenter)
+        }
+        guard FileManager.default.fileExists(atPath: old.path) else { return }
+        var error: NSError?
+        NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: old, options: .forDeleting, error: &error) {
+            try? FileManager.default.removeItem(at: $0)
+        }
+    }
+
+    /// Replaces one of this device's files in one step. A file there in a format this version does not
     /// know (a newer version of the app wrote it) is left alone.
     nonisolated static func write(_ data: Data, to url: URL, presenter: SyncFolderWatcher?) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -239,7 +306,7 @@ public final class DiarySync {
 
 /// Reports changes in the sync folder: as a file presenter, which iCloud Drive tells when it
 /// brings down another device's file, and by watching the folder itself, which also catches a file
-/// moved in by hand (and this device's own writes, which the presenter alone would skip).
+/// or device folder moved into it by hand.
 public final class SyncFolderWatcher: NSObject, NSFilePresenter, @unchecked Sendable {
     public let presentedItemURL: URL?
     public let presentedItemOperationQueue = OperationQueue()
