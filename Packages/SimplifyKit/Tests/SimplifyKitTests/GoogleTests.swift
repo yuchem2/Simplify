@@ -86,6 +86,41 @@ struct GoogleTests {
         }
     }
 
+    /// Drive sign-in asks for the app folder, keeping what the account allowed before.
+    @Test func driveSignInAsksForTheAppFolderOnTopOfTheCalendar() {
+        func items(_ purpose: GoogleOAuth.Purpose) -> [String: String] {
+            let url = GoogleOAuth(clientID: Self.clientID, purpose: purpose, http: FakeHTTP { _ in (200, "{}") })
+                .authorizationURL(pkce: .init(), state: "s1", loginHint: "me@example.com")
+            return Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value ?? "") })
+        }
+        #expect(items(.calendar)["scope"] == "openid email https://www.googleapis.com/auth/calendar")
+        #expect(items(.drive)["scope"] == "openid email https://www.googleapis.com/auth/drive.appdata")
+        #expect(items(.drive)["include_granted_scopes"] == "true")
+        #expect(items(.calendar)["include_granted_scopes"] == "true")
+        #expect(items(.drive)["login_hint"] == "me@example.com")
+    }
+
+    /// A Drive-only account has no calendar permission, and needs none; without the app folder
+    /// it is refused as Drive's own problem.
+    @Test func driveTokensNeedOnlyTheAppFolder() async throws {
+        let driveOnly = #"{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":"openid https://www.googleapis.com/auth/drive.appdata"}"#
+        let drive = GoogleOAuth(clientID: Self.clientID, purpose: .drive, http: FakeHTTP { _ in (200, driveOnly) })
+        let tokens = try await drive.exchange(code: "c", pkce: .init())
+        #expect(tokens.scopes == ["openid", "https://www.googleapis.com/auth/drive.appdata"])
+        let refreshed = try await drive.refresh(tokens)
+        #expect(refreshed.accessToken == "a")
+        await #expect(throws: CalendarSyncError.missingCalendarPermission) {
+            _ = try await GoogleOAuth(clientID: Self.clientID, http: FakeHTTP { _ in (200, driveOnly) }).refresh(tokens)
+        }
+        let calendarOnly = #"{"access_token":"a","expires_in":3600,"scope":"openid https://www.googleapis.com/auth/calendar"}"#
+        await #expect(throws: DriveSyncError.missingPermission) {
+            _ = try await GoogleOAuth(clientID: Self.clientID, purpose: .drive, http: FakeHTTP { _ in (200, calendarOnly) }).refresh(tokens)
+        }
+        // An answer without `scope` keeps what was known.
+        let quiet = GoogleOAuth(clientID: Self.clientID, purpose: .drive, http: FakeHTTP { _ in (200, #"{"access_token":"b","expires_in":3600}"#) })
+        #expect(try await quiet.refresh(tokens).scopes == tokens.scopes)
+    }
+
     /// A 401 refreshes the token once and retries with the new one.
     @Test func expiredAccessTokenIsRefreshed() async throws {
         let store = MemoryTokenStore()

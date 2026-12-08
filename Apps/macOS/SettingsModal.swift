@@ -214,7 +214,7 @@ struct SettingsModal: View {
             NotesMirrorRow()
 
             SectionRule("기기").padding(.top, Metrics.spaceM)
-            DeviceSyncRow()
+            DeviceSyncRow(calendars: calendars)
 
             SectionRule("시작").padding(.top, Metrics.spaceM)
             LoginItemRow()

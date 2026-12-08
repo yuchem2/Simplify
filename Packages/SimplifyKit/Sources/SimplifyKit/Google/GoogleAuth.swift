@@ -4,15 +4,31 @@ import Foundation
 /// OAuth 2.0 for Google with an iOS-type client: authorization code + PKCE, no client secret.
 public struct GoogleOAuth: Sendable {
     public let clientID: String
+    public let purpose: Purpose
     let http: HTTPTransport
 
-    /// Calendar read/write (writing arrives in stage 4) plus the account's email for display.
-    public static let scopes = ["openid", "email", "https://www.googleapis.com/auth/calendar"]
+    /// What the sign-in is for. One Google account can be both a calendar account and the memos'
+    /// sync store; its tokens are kept once, under the same id, holding both permissions.
+    public enum Purpose: Sendable {
+        /// Calendar read/write.
+        case calendar
+        /// Memos and ToDos in Drive's hidden app folder (`DriveSyncStore`). An account signed in
+        /// only for this has no calendar permission, and needs none.
+        case drive
+    }
 
-    public init(clientID: String, http: HTTPTransport = URLSessionTransport()) {
+    static let calendarScope = "https://www.googleapis.com/auth/calendar"
+
+    public init(clientID: String, purpose: Purpose = .calendar, http: HTTPTransport = URLSessionTransport()) {
         self.clientID = clientID
+        self.purpose = purpose
         self.http = http
     }
+
+    /// The permission the purpose needs, plus the account's email for display.
+    public var scopes: [String] { ["openid", "email", requiredScope] }
+
+    var requiredScope: String { purpose == .calendar ? Self.calendarScope : DriveSyncStore.scope }
 
     /// `com.googleusercontent.apps.<id>`: the reversed client id Google redirects back to.
     public var callbackScheme: String {
@@ -40,7 +56,10 @@ public struct GoogleOAuth: Sendable {
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "scope", value: Self.scopes.joined(separator: " ")),
+            URLQueryItem(name: "scope", value: scopes.joined(separator: " ")),
+            // Keeps what the account already allowed: signing in for Drive must not take the
+            // calendar away from the token they share, nor the other way round.
+            URLQueryItem(name: "include_granted_scopes", value: "true"),
             URLQueryItem(name: "code_challenge", value: pkce.challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
@@ -91,15 +110,16 @@ public struct GoogleOAuth: Sendable {
         }
         guard response.statusCode == 200 else { throw CalendarSyncError.http(status: response.statusCode) }
         let body = try JSONDecoder().decode(TokenResponse.self, from: data)
-        // Google's consent screen lets people untick single permissions; without the calendar
-        // one, sign-in succeeds but every calendar request fails.
-        if let granted = body.scope?.split(separator: " "), !granted.contains("https://www.googleapis.com/auth/calendar") {
-            throw CalendarSyncError.missingCalendarPermission
+        // Google's consent screen lets people untick single permissions; without the one this
+        // purpose needs, sign-in succeeds but every request fails.
+        let granted = body.scope.map { $0.split(separator: " ").map(String.init) }
+        if let granted, !granted.contains(requiredScope) {
+            throw purpose == .calendar ? CalendarSyncError.missingCalendarPermission : DriveSyncError.missingPermission
         }
         guard let refresh = body.refresh_token ?? old?.refreshToken else { throw CalendarSyncError.invalidResponse }
         return GoogleTokens(accessToken: body.access_token, refreshToken: refresh,
                             expiresAt: Date.now.addingTimeInterval(TimeInterval(body.expires_in ?? 3600) - 60),
-                            idToken: body.id_token ?? old?.idToken)
+                            idToken: body.id_token ?? old?.idToken, scopes: granted ?? old?.scopes)
     }
 
     private struct TokenResponse: Decodable {
@@ -119,12 +139,15 @@ public struct GoogleTokens: Codable, Equatable, Sendable {
     public var refreshToken: String
     public var expiresAt: Date
     public var idToken: String?
+    /// What the account allowed, as Google last said; nil for tokens saved before it was kept.
+    public var scopes: [String]?
 
-    public init(accessToken: String, refreshToken: String, expiresAt: Date, idToken: String? = nil) {
+    public init(accessToken: String, refreshToken: String, expiresAt: Date, idToken: String? = nil, scopes: [String]? = nil) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.expiresAt = expiresAt
         self.idToken = idToken
+        self.scopes = scopes
     }
 
     /// The account's stable id (`sub`) and email from the ID token. The token came straight from

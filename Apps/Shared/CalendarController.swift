@@ -536,6 +536,9 @@ final class CalendarController {
         await serially { [self] in
             switch accounts.first(where: { $0.id == accountID })?.provider {
             case .google?:
+                // Memos still sync through Google Drive with this account: its sign-in stays for that
+                // (`forgetDriveSignIn` clears it once they stop).
+                guard defaults.string(forKey: Self.driveAccountKey) != accountID else { break }
                 if let saved = tokens.load(accountID), let oauth { await oauth.revoke(saved) }
                 tokens.delete(accountID)
             case .icloud?:
@@ -550,6 +553,48 @@ final class CalendarController {
             CalendarStyles.remove(account: accountID, in: defaults)
             reload()
         }
+    }
+
+    // MARK: - Google Drive for memos
+
+    /// The Google account memos and ToDos sync through (`DeviceSync`, `PhoneSync`), by account id.
+    /// Read here too, so 연결 해제 of that calendar account keeps the sign-in Drive still uses.
+    static let driveAccountKey = "syncDriveAccount"
+
+    /// Whether the account's sign-in already allows Drive's app folder. A token saved before the
+    /// permissions were kept counts as not: signing in once more tells.
+    func allowsDrive(_ accountID: String) -> Bool {
+        tokens.load(accountID)?.scopes?.contains(DriveSyncStore.scope) == true
+    }
+
+    /// Google sign-in for Drive's app folder, as `addGoogleAccount` for the calendar. The tokens go
+    /// under the same id a calendar account of the same person has, and keep its permissions, so
+    /// one sign-in serves both. Such an account is not added to the calendars.
+    func signInToDrive(loginHint: String?, authenticate: (URL, String) async throws -> URL) async throws -> (id: String, email: String) {
+        guard let oauth else { throw CalendarSyncError.needsReauth }
+        let drive = GoogleOAuth(clientID: oauth.clientID, purpose: .drive)
+        let pkce = GoogleOAuth.PKCE()
+        let state = UUID().uuidString
+        let callback = try await authenticate(drive.authorizationURL(pkce: pkce, state: state, loginHint: loginHint), drive.callbackScheme)
+        guard let code = drive.code(fromCallback: callback, state: state) else { throw CalendarSyncError.invalidResponse }
+        let newTokens = try await drive.exchange(code: code, pkce: pkce)
+        guard let identity = newTokens.identity else { throw CalendarSyncError.invalidResponse }
+        let accountID = "google:" + identity.id
+        try tokens.save(newTokens, for: accountID)
+        return (accountID, identity.email)
+    }
+
+    /// Access tokens for Drive; refreshing them asks for the app folder, not the calendar.
+    func driveSession(_ accountID: String) -> GoogleSession? {
+        oauth.map { GoogleSession(accountID: accountID, oauth: GoogleOAuth(clientID: $0.clientID, purpose: .drive), store: tokens) }
+    }
+
+    /// Drive no longer uses the account: its sign-in goes too, unless it is a calendar account. Only
+    /// forgotten here, not revoked as 연결 해제 does: a revoke takes the app's whole access to the
+    /// account away, which this person's other devices may still sync with.
+    func forgetDriveSignIn(_ accountID: String) {
+        guard !accounts.contains(where: { $0.id == accountID }) else { return }
+        tokens.delete(accountID)
     }
 
     // MARK: - Writing events

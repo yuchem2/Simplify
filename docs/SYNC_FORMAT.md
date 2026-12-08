@@ -6,7 +6,7 @@ Simplify는 메모, 할 일, 공유 설정을 기기끼리 맞출 때 서버를 
 - 기준 예시: [`Packages/SimplifyKit/Tests/SimplifyKitTests/Fixtures/sync-format3/`](../Packages/SimplifyKit/Tests/SimplifyKitTests/Fixtures/sync-format3/)(`notes.json`, `todos.json`, `settings.json`). 같은 내용을 format 2로 쓴 `sync-format2.json`도 있어요.
 - 고정 테스트: `SyncFormatTests`. format 3 예시를 쓴 결과가 바이트 하나까지 같아야 하고, 세 파일을 모아 읽은 결과와 format 2 예시를 읽은 결과가 같아야 통과해요. 테스트가 깨지면 형식이 바뀐 거예요. 바뀐 만큼 이 문서와 예시 파일을 같이 고치고, 옛 앱이 읽지 못하는 변경이면 `format`도 올려요(3장 형식 버전 규칙).
 - 코드: `Packages/SimplifyKit/Sources/SimplifyKit/`
-  - `Sync/`: `SyncFile.swift`, `DiarySync.swift`, `SyncMerge.swift`, `SyncKey.swift`, `SyncRecords.swift`, `SyncedSettings.swift`, `AttachmentSync.swift`
+  - `Sync/`: `SyncFile.swift`, `DiarySync.swift`, `SyncStore.swift`, `FolderSyncStore.swift`, `DriveSyncStore.swift`, `SyncMerge.swift`, `SyncKey.swift`, `SyncRecords.swift`, `SyncedSettings.swift`, `AttachmentSync.swift`
   - `Store/`: `MemoText.swift`, `MemoAttachments.swift`, `AttachmentStore.swift`
   - `Period/Period.swift`
 
@@ -19,7 +19,7 @@ Simplify는 메모, 할 일, 공유 설정을 기기끼리 맞출 때 서버를 
 | 저장소 | 위치 |
 | --- | --- |
 | iCloud Drive 폴더 | 사용자가 고른 폴더 안의 `Simplify Sync/`. 고른 폴더 이름이 이미 `Simplify Sync`면 그 폴더를 그대로 써요. |
-| Google Drive (**예정**, 아직 구현 전) | 앱 전용 숨은 폴더(appDataFolder, 범위 `drive.appdata`) 안에 같은 구조로 둬요. appDataFolder는 같은 Google Cloud 프로젝트의 OAuth 클라이언트끼리만 공유돼요. 그래서 Mac, iOS, Android 클라이언트를 한 프로젝트에 만들어야 해요. 같은 이름의 파일이 여럿 생길 때 무엇을 고를지는 구현할 때 이 문서에 더해요. |
+| Google Drive | 앱 전용 숨은 폴더(appDataFolder, 범위 `drive.appdata`) 안에 같은 구조로 둬요. 폴더 대신 파일 이름에 경로를 써요(1.1장). appDataFolder는 같은 Google Cloud 프로젝트의 OAuth 클라이언트끼리만 공유돼요. 그래서 Mac, iOS, Android 클라이언트를 한 프로젝트에 만들어야 해요. |
 
 ```
 Simplify Sync/
@@ -43,6 +43,28 @@ Simplify Sync/
 - iCloud Drive가 아직 내려받지 않은 파일(`.<이름>.icloud` 자리표시 파일, 또는 내려받기 상태가 "안 받음"인 파일)은 내려받기를 요청해요.
 - **반쪽은 받아들이지 않아요.** 기기 폴더의 세 파일 중 하나라도 없거나, 아직 오는 중이거나, 읽을 수 없거나(깨진 JSON, 모르는 형식, `device`가 다름) 하면 그 기기 전체를 다음 번으로 미뤄요.
 - 옛 파일도 읽을 수 없으면 건너뛰어요. 남의 파일은 지우거나 덮어쓰지 않아요.
+
+### 1.1 Google Drive (appDataFolder)
+
+파일 내용, 읽기·쓰기 규칙, 합치기 규칙(2~7장)은 폴더와 똑같아요. 다른 것은 파일을 두는 방법뿐이에요.
+
+- **이름 = 경로**: Drive의 appDataFolder에는 폴더를 만들지 않아요. 모든 파일을 `parents: ["appDataFolder"]`에 바로 두고, 파일 `name`에 폴더 구조의 경로를 그대로 써요.
+
+  | 폴더 저장소 | Drive 파일 `name` |
+  | --- | --- |
+  | `Simplify Sync/<기기 id>/notes.json` | `Simplify Sync/<기기 id>/notes.json` |
+  | `Simplify Sync/<옛 기기 id>.json` | `Simplify Sync/<옛 기기 id>.json` |
+  | `Simplify Sync/Attachments/<첨부 id>/<파일 이름>` | `Simplify Sync/Attachments/<첨부 id>/<파일 이름>` |
+  | `Simplify Sync/Attachments/<첨부 id>.deleted` | `Simplify Sync/Attachments/<첨부 id>.deleted` (내용 없음) |
+
+  기기 폴더는 `name`이 정확히 `Simplify Sync/<UUID>/<파일 이름>`(한 단계)인 파일로 알아봐요. 그런 파일이 하나라도 있으면 그 기기 폴더가 있는 것으로 쳐요(`notes.json`·`todos.json`·`settings.json`이 아닌 이름도). `Simplify Sync/<UUID>/a/b`처럼 더 깊은 이름, `Simplify Sync/`로 시작하지 않는 파일은 무시해요.
+  첨부는 `name`이 `Simplify Sync/Attachments/<UUID>/<파일 이름>`이고 파일 이름이 비어 있지 않으며 `.`으로 시작하지 않을 때 그 첨부가 있는 것으로 쳐요. 지움 표시는 `Simplify Sync/Attachments/<UUID>.deleted`예요.
+- **목록**: `GET https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=nextPageToken,files(id,name,modifiedTime,size,md5Checksum)&pageSize=1000`을 `nextPageToken`이 없을 때까지 불러요. 동기화 한 번은 이 목록으로 시작해요.
+- **바뀐 것 알아채기**: 폴더의 수정 시각 대신 목록의 `modifiedTime`을 지문으로 써요(6장 1단계). 지켜볼 수가 없으니 앱이 때때로 다시 동기화해요.
+- **같은 이름의 파일이 여럿**이면(두 기기가 동시에 만들거나, 응답을 못 받고 다시 만든 경우) `modifiedTime`이 가장 늦은 것을 읽어요(같으면 `id`를 바이트(ASCII) 순서로 비교해 큰 것). 자기 기기 파일을 쓸 때는 가장 늦은 것을 고쳐 쓰고 나머지를 지워요. 남의 파일은 지우지 않아요. 같은 이름의 첨부·지움 표시는 내용이 같으니 그대로 둬요(지울 때는 모두 지워요).
+- **쓰기**: 새 파일은 `POST https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`(메타데이터 `{"name": …, "parents": ["appDataFolder"]}`와 내용), 있는 파일은 `PATCH https://www.googleapis.com/upload/drive/v3/files/<id>?uploadType=media`. 내용이 5 MB(5 × 1024 × 1024바이트)를 넘으면 한 번에 보내지 않고 재개 가능 업로드(`uploadType=resumable`)를 써요: 새 파일은 `POST`(같은 메타데이터), 있는 파일은 `PATCH …/<id>`(본문 없음)에 `X-Upload-Content-Type: application/octet-stream`, `X-Upload-Content-Length: <바이트 수>`를 붙여 세션을 열고, 응답의 `Location` 주소에 `PUT`으로 내용을 보내요. 3장의 "모르는 형식의 자기 파일은 덮어쓰지 않음" 규칙도 같아요. 마지막으로 이 기기가 쓴 내용의 MD5와 `md5Checksum`이 같으면 다시 받지 않고, 다르면 받아서 형식을 확인해요.
+- **읽기·지우기**: `GET …/drive/v3/files/<id>?alt=media`, `DELETE …/drive/v3/files/<id>`. 읽거나 고쳐 쓸(`PATCH`) 때 목록 뒤에 사라진 파일(404)이면 목록을 한 번 다시 받아요. 지울 때 404는 이미 지워진 것으로 쳐요(다시 받지 않아요).
+- **오류**: 401이면 토큰을 한 번 새로 받아 다시 보내고, 또 401이면 다시 로그인해야 해요. 403 `insufficientPermissions`·`ACCESS_TOKEN_SCOPE_INSUFFICIENT`이면 Drive 권한을 허용하며 다시 로그인해야 해요. 403 `storageQuotaExceeded`이면 Drive 저장 공간이 가득 찬 것으로 알려 줘요. 429, 403 `rateLimitExceeded`·`userRateLimitExceeded`·`dailyLimitExceeded`, 5xx(토큰을 새로 받을 때의 5xx 포함), 네트워크 오류는 그 동기화를 멈추고 다음 번에 다시 해요(기다렸다 재시도하지 않아요). 어느 경우든 읽다 만 기기는 받아들이지 않아요(1장 반쪽 규칙).
 
 ## 2. JSON 표기 규칙
 

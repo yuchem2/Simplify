@@ -181,7 +181,7 @@ public struct GoogleCalendarAPI: Sendable {
             ?? body.error.status
     }
 
-    private static func isRateLimit(_ data: Data) -> Bool {
+    static func isRateLimit(_ data: Data) -> Bool {
         ["rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"].contains(reason(data) ?? "")
     }
 

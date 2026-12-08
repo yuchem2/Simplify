@@ -12,6 +12,7 @@ struct SettingsPage: View {
     let memos: PhoneMemos
     @Environment(\.webAuthenticationSession) private var webAuth
     @State private var pickingFolder = false
+    @State private var choosingDriveAccount = false
     @State private var addingICloud = false
     /// The Apple ID of an iCloud account being connected again; it stays as it is in the sheet.
     @State private var reconnectingAppleID: String?
@@ -56,6 +57,12 @@ struct SettingsPage: View {
         }
         .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { sync.use(url) }
+        }
+        .confirmationDialog("Google Drive에 쓸 계정", isPresented: $choosingDriveAccount, titleVisibility: .visible) {
+            ForEach(googleAccounts) { account in
+                Button(account.email) { useDrive((account.id, account.email)) }
+            }
+            Button("다른 계정으로 로그인") { useDrive(nil) }
         }
         .sheet(isPresented: $addingICloud) { ICloudSheet(calendars: calendars, knownAppleID: reconnectingAppleID) }
         .sheet(item: $shownAccount) { account in AccountSheet(account: account, calendars: calendars) }
@@ -189,28 +196,35 @@ struct SettingsPage: View {
     // MARK: Sync
 
     @ViewBuilder private var syncRows: some View {
+        // Not while signing in: the sign-in finishing would connect Google Drive over what was picked.
         radio("끄기", detail: "이 아이폰에만 둬요", isOn: !sync.isOn) { sync.disconnect() }
-        radio("iCloud Drive", detail: iCloudDetail, isOn: sync.isOn) { pickingFolder = true }
-            .disabled(!memos.isSaved)
-        HStack(spacing: Metrics.spaceM + 2) {
-            Circle().strokeBorder(Color.inkFaint, lineWidth: Metrics.lineBox).frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: Metrics.spaceS) {
-                    Text("Google Drive").font(.system(size: 15)).foregroundStyle(.inkFaint)
-                    Text("곧").font(.system(size: 11)).foregroundStyle(.inkSoft)
-                        .padding(.horizontal, 5)
-                        .overlay(Rectangle().strokeBorder(.shade, lineWidth: Metrics.line))
-                }
-                Text("Google 계정의 앱 전용 공간").font(.system(size: 12)).foregroundStyle(.inkSoft)
+            .disabled(sync.isSigningIn)
+        radio("iCloud Drive", detail: iCloudDetail, isOn: sync.folderName != nil) { pickingFolder = true }
+            .disabled(!memos.isSaved || sync.isSigningIn)
+        // As a calendar account's row: 다시 연결 beside it when Google wants the sign-in again.
+        HStack(spacing: Metrics.spaceM) {
+            Button(action: chooseDrive) { radioFace("Google Drive", detail: driveDetail, isOn: sync.driveEmail != nil) }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(sync.driveEmail != nil ? .isSelected : [])
+                .disabled(!memos.isSaved || !calendars.canUseGoogle || sync.isSigningIn)
+            if sync.problem?.needsSignIn == true {
+                Button("다시 연결") { useDrive(nil, loginHint: sync.driveEmail) }
+                    .buttonStyle(DrawnButtonStyle(.primary))
+                    .disabled(sync.isSigningIn)
             }
-            Spacer()
         }
         .settingsRow()
-        .accessibilityElement(children: .combine)
-        .accessibilityValue("아직 고를 수 없어요")
-        if let problem = sync.problem {
-            NoticeBar(problem.message, action: (label: "폴더 고르기", perform: { pickingFolder = true }))
-                .padding(.horizontal, Metrics.spaceXl).padding(.vertical, Metrics.spaceS)
+        if let message = sync.signInProblem {
+            NoticeBar(message).padding(.horizontal, Metrics.spaceXl).padding(.vertical, Metrics.spaceS)
+        }
+        // A sign-in that failed for the reason the last pass did says it once.
+        if let problem = sync.problem, problem.message != sync.signInProblem {
+            if sync.driveEmail != nil {
+                NoticeBar(problem.message).padding(.horizontal, Metrics.spaceXl).padding(.vertical, Metrics.spaceS)
+            } else {
+                NoticeBar(problem.message, action: (label: "폴더 고르기", perform: { pickingFolder = true }))
+                    .padding(.horizontal, Metrics.spaceXl).padding(.vertical, Metrics.spaceS)
+            }
         }
         Text("모든 기기가 같은 저장소를 골라야 서로 보여요. Android는 Google Drive만 쓸 수 있어요.")
             .font(.system(size: 12)).foregroundStyle(.inkSoft)
@@ -222,26 +236,55 @@ struct SettingsPage: View {
 
     private var iCloudDetail: String {
         guard let name = sync.folderName else { return "폴더를 골라서 맞춰요" }
+        return syncDetail(name)
+    }
+
+    private var driveDetail: String {
+        if sync.isSigningIn { return "로그인하는 중…" }
+        guard let email = sync.driveEmail else {
+            return calendars.canUseGoogle ? "Google 계정의 앱 전용 공간" : "이 빌드에는 Google 로그인 정보가 없어요"
+        }
+        return syncDetail(email)
+    }
+
+    private func syncDetail(_ name: String) -> String {
         if sync.isSyncing { return "\(name) · 맞추는 중…" }
         guard let last = sync.lastSyncedAt else { return name }
         return "\(name) · \(DateText.shortClock(last, calendar: model.calendar))에 맞췄어요"
     }
 
-    private func radio(_ title: String, detail: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: Metrics.spaceM + 2) {
-                Circle().strokeBorder(Color.ink, lineWidth: Metrics.lineBox).frame(width: 18, height: 18)
-                    .overlay { if isOn { Circle().fill(.ink).frame(width: 8, height: 8) } }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 15))
-                    Text(detail).font(.system(size: 12)).foregroundStyle(.inkSoft).monospacedDigit()
-                }
-                Spacer()
+    private var googleAccounts: [CalendarController.Account] { calendars.accounts.filter { $0.provider == .google } }
+
+    /// Which account: a connected Google calendar account or another; with none, straight to sign-in.
+    private func chooseDrive() {
+        if googleAccounts.isEmpty { useDrive(nil) } else { choosingDriveAccount = true }
+    }
+
+    private func useDrive(_ account: (id: String, email: String)?, loginHint: String? = nil) {
+        Task {
+            await sync.useDrive(account, loginHint: loginHint) { url, scheme in
+                try await webAuth.authenticate(using: url, callbackURLScheme: scheme, preferredBrowserSession: .shared)
             }
-            .settingsRow()
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func radio(_ title: String, detail: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { radioFace(title, detail: detail, isOn: isOn).settingsRow() }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func radioFace(_ title: String, detail: String, isOn: Bool) -> some View {
+        HStack(spacing: Metrics.spaceM + 2) {
+            Circle().strokeBorder(Color.ink, lineWidth: Metrics.lineBox).frame(width: 18, height: 18)
+                .overlay { if isOn { Circle().fill(.ink).frame(width: 8, height: 8) } }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 15))
+                Text(detail).font(.system(size: 12)).foregroundStyle(.inkSoft).monospacedDigit()
+            }
+            Spacer()
+        }
+        .contentShape(Rectangle())
     }
 
     // MARK: Parts

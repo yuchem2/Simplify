@@ -18,7 +18,7 @@ struct SimplifyApp: App {
             #if DEBUG
             // The checks run on memos of their own; the real store is not opened, so a newer
             // schema never moves it on under the installed app.
-            if ProcessInfo.processInfo.environment["SIMPLIFY_MEMO_CHECK"] != nil { throw CocoaError(.featureUnsupported) }
+            if ProcessInfo.processInfo.environment["SIMPLIFY_MEMO_CHECK"] != nil || DriveCheck.isOn { throw CocoaError(.featureUnsupported) }
             #endif
             container = try SimplifyStore.makeContainer()
         } catch {
@@ -27,13 +27,20 @@ struct SimplifyApp: App {
             container = try! SimplifyStore.makeContainer(inMemory: true)
             isSaved = false
         }
-        _memos = State(initialValue: MemoBook(container: container, isSaved: isSaved, mirror: isSaved ? .shared : nil, sweepsAttachments: isSaved))
-        let cache = SimplifyStore.openCache()
         let model = AppModel()
         _model = State(initialValue: model)
         // Before the first frame, so a chosen theme never flashes the system one; MainView keeps it in step after.
         model.theme.apply()
-        _calendars = State(initialValue: CalendarController(container: cache, calendar: model.calendar))
+        #if DEBUG
+        if DriveCheck.isOn {
+            let (memos, calendars) = DriveCheck.books(diary: container, calendar: model.calendar)
+            _memos = State(initialValue: memos)
+            _calendars = State(initialValue: calendars)
+            return
+        }
+        #endif
+        _memos = State(initialValue: MemoBook(container: container, isSaved: isSaved, mirror: isSaved ? .shared : nil, sweepsAttachments: isSaved))
+        _calendars = State(initialValue: CalendarController(container: SimplifyStore.openCache(), calendar: model.calendar))
     }
 
     var body: some Scene {
