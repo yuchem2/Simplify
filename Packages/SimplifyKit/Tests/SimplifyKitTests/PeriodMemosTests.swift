@@ -74,6 +74,22 @@ struct PeriodMemosTests {
         #expect(String(try Memos.text(for: day, in: context).characters) == "나")
     }
 
+    @Test func todoLinesNameTheMemoOnlyBesideOthers() throws {
+        let container = try SimplifyStore.makeContainer(inMemory: true)
+        let context = container.mainContext
+        let week = Period(containing: day.start, scope: .week, calendar: cal)
+        _ = try Memos.saveFirst(AttributedString("[ ] 주 할 일\n[x] 끝낸 줄"), for: week, in: context, now: PeriodTests.date(2026, 11, 1, in: cal))
+        let a = try Memos.create(in: day, in: context, now: PeriodTests.date(2026, 11, 2, in: cal))
+        _ = try Memos.rename(a.id, to: "회의록", in: context)
+        try Memos.save(AttributedString("메모\nTODO: 공유하기"), note: a.id, in: context, now: PeriodTests.date(2026, 11, 3, in: cal))
+        let lines = try Memos.todoLines(calendar: cal, in: context)
+        // Newest memo first; a period's one memo without a name has none, one among others has its own.
+        #expect(lines.map(\.line.title) == ["공유하기", "주 할 일"])
+        #expect(lines.map(\.line.line) == [1, 0])
+        #expect(lines.map(\.name) == ["회의록", nil])
+        #expect(lines.first?.period == day)
+    }
+
     @Test func notesNamesCarryTheMemosName() {
         let week = Period(containing: day.start, scope: .week, calendar: cal)
         let month = Period(containing: day.start, scope: .month, calendar: cal)

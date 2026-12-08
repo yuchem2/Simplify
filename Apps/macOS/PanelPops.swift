@@ -246,18 +246,7 @@ private struct ImportPop: View {
                 book.link(item.id, to: period)
             }
         }
-        // Lines of one memo go in one rewrite, bottom first, so line numbers stay put.
-        let chosen = lines.filter { picked.contains(lineKey($0)) }
-        for (noteID, group) in Dictionary(grouping: chosen, by: \.note) {
-            let made = group.compactMap { found in
-                book.add(found.line.title, to: period, sourceNoteID: noteID).map { (found.line.line, $0) }
-            }
-            memos.rewrite(note: noteID) { text in
-                for (line, item) in made.sorted(by: { $0.0 > $1.0 }) {
-                    MemoTodoLines.replaceLine(line, in: &text, with: MemoChips.chip(id: item.id, title: item.title, isDone: false))
-                }
-            }
-        }
+        book.bring(lines.filter { picked.contains(lineKey($0)) }, to: period, rewrite: memos.rewrite(note:_:))
         close()
     }
 }

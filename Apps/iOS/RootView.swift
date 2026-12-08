@@ -27,7 +27,7 @@ struct RootView: View {
                 switch model.tab {
                 case .calendar: CalendarPage(model: model, calendars: calendars, memos: memos)
                 case .memo: MemoPage(model: model, memos: memos)
-                case .todo: TodoPage(model: model, todos: memos.todos)
+                case .todo: TodoPage(model: model, memos: memos)
                 case .settings: SettingsPage(model: model, calendars: calendars, sync: sync, memos: memos)
                 }
             }
@@ -204,7 +204,7 @@ struct Spine: View {
     }
 }
 
-/// 하루 / 주 / 달, which 메모 and 할 일 share.
+/// 하루 / 주 / 달 over 메모.
 struct ScopeSegment: View {
     @Bindable var model: PhoneModel
 
@@ -231,20 +231,23 @@ struct TodayButton: View {
     }
 }
 
-/// The header of 메모 and 할 일: ‹ the day, week or month › and the scope segment.
+/// The header of 메모 and 할 일: ‹ the day, week or month › and the page's controls. 할 일 passes
+/// `.day` so it always steps by the day, leaving 메모's scope alone.
 struct PeriodHeader<Extra: View>: View {
     @Bindable var model: PhoneModel
+    var scope: PeriodScope?
     @ViewBuilder var extra: Extra
 
     var body: some View {
-        let title = DayFollow.title(model.selectedDay, scope: model.scope, calendar: model.calendar)
-        let unit = switch model.scope {
+        let scope = scope ?? model.scope
+        let title = DayFollow.title(model.selectedDay, scope: scope, calendar: model.calendar)
+        let unit = switch scope {
         case .day: "날"
         case .week: "주"
         case .month: "달"
         }
         PageHeader {
-            StepTitle(main: title.main, small: title.small, previous: "이전 \(unit)", next: "다음 \(unit)") { model.step(by: $0) }
+            StepTitle(main: title.main, small: title.small, previous: "이전 \(unit)", next: "다음 \(unit)") { model.step(by: $0, scope: scope) }
         } trailing: {
             extra
         }

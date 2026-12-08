@@ -15,8 +15,9 @@ struct EventDetailView: View {
         VStack(alignment: .leading, spacing: Metrics.spaceL) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceM) {
                 if source?.isHoliday != true {
+                    // Its middle on the middle of the title's letters, as the 할 일 rows.
                     EventMark(occurrence: occurrence, source: source, size: 11)
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + NSFont.systemFont(ofSize: 20).capHeight / 2 }
                 }
                 Text(occurrence.title)
                     .textStyle(.subheading)

@@ -340,23 +340,22 @@ private struct DaySection: View {
     private var summary: some View {
         let day = Period(containing: model.selectedDay, scope: .day, calendar: model.calendar)
         let entries = memos.todos.entries(for: day)
-        return Button {
-            model.scope = .day
-            model.tab = .memo
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("메모 \(memos.count(in: day))개 · 할 일 \(entries.count { $0.isDone })/\(entries.count)")
-                        .font(.system(size: 14)).monospacedDigit()
-                    Text("누르면 이날 메모로").font(.system(size: 12)).foregroundStyle(.inkSoft)
-                }
-                Spacer()
-                Text("›").font(.system(size: 13)).foregroundStyle(.inkSoft)
+        // A tap, not a Button: with the list's scroll off a Button fired on letting go of a
+        // sideways swipe too, opening 메모 as the month turned.
+        return HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("메모 \(memos.count(in: day))개 · 할 일 \(entries.count { $0.isDone })/\(entries.count)")
+                    .font(.system(size: 14)).monospacedDigit()
+                Text("누르면 이날 메모로").font(.system(size: 12)).foregroundStyle(.inkSoft)
             }
-            .padding(.vertical, Metrics.spaceM)
-            .contentShape(Rectangle())
+            Spacer()
+            Text("›").font(.system(size: 13)).foregroundStyle(.inkSoft)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, Metrics.spaceM)
+        .contentShape(Rectangle())
+        .onTapGesture { model.scope = .day; model.tab = .memo }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .overlay(alignment: .top) { Rectangle().fill(.shadeSoft).frame(height: Metrics.line) }
         .padding(.top, Metrics.spaceS)
     }

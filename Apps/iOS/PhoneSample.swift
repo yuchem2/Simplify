@@ -9,13 +9,14 @@ import SimplifyKit
 /// calendar cache and accounts are not touched.
 enum PhoneSample {
     static var isOn: Bool { ProcessInfo.processInfo.environment["SIMPLIFY_SAMPLE"] != nil }
-    /// Which screen a screenshot run opens: `memo`, `todo`, `week`, `folded`, `settings`, `icloud`, `event`, `write`.
+    /// Which screen a screenshot run opens: `memo`, `todo`, `todofolded`, `adding`, `import`, `week`, `folded`, `settings`, `icloud`, `event`, `write`.
     static var shot: String? { ProcessInfo.processInfo.environment["SIMPLIFY_SHOT"] }
 
     @MainActor static func open(_ model: PhoneModel) {
         switch shot {
         case "memo", "write", "switch", "typing": model.tab = .memo
-        case "todo": model.tab = .todo
+        case "todo", "adding", "import": model.tab = .todo
+        case "todofolded": model.tab = .todo; model.foldedTodos = [.week]
         case "week": model.calendarMode = .week
         case "folded": model.calendarMode = .month; model.isMonthFolded = true
         case "settings", "icloud": model.tab = .settings
@@ -92,7 +93,8 @@ enum PhoneSample {
         _ = add("치과 예약 시간 확인", today)
         _ = add("주간 회의 안건 올리기", Period(containing: date(8, 0), scope: .day, calendar: calendar), label: .blue)
         _ = add("강릉 렌터카 예약", week, done: true, label: .orange)
-        _ = add("연말 정산 서류 모으기", week)
+        // Linked to today as well, so both groups show its "…에 연결됨" line.
+        if let tax = add("연말 정산 서류 모으기", week) { _ = try? Todos.link(tax.id, to: today, in: diaryContext) }
         _ = add("필라테스 10회권 연장", week, label: .teal)
 
         var memo = AttributedString("12.07 08:30 출근길에 견적서 금액 다시 확인\n")
@@ -121,7 +123,7 @@ enum PhoneSample {
         _ = try? Memos.saveFirst(memo, for: today, in: diaryContext)
         if let minutes = try? Memos.create(in: today, in: diaryContext) {
             _ = try? Memos.rename(minutes.id, to: "회의록", in: diaryContext)
-            _ = try? Memos.save(AttributedString("디자인 리뷰 회의록\n• 탭 구조 확정"), note: minutes.id, in: diaryContext)
+            _ = try? Memos.save(AttributedString("디자인 리뷰 회의록\n• 탭 구조 확정\n[ ] 회의록 팀에 공유하기"), note: minutes.id, in: diaryContext)
         }
         for day in [3, 5] {
             _ = try? Memos.saveFirst(AttributedString("메모"), for: Period(containing: date(day, 0), scope: .day, calendar: calendar), in: diaryContext)

@@ -367,28 +367,12 @@ final class MemoBook {
         return Dictionary(uniqueKeysWithValues: tabs.compactMap { tab in tab.id.map { ($0, alone ? nil : tab.name) } })
     }
 
-    /// A line found in a memo for 가져오기: the memo's period and id, and its name where the period
-    /// has more than its one memo without a name.
-    struct FoundLine {
-        var period: Period
-        var note: UUID
-        var name: String?
-        var line: MemoTodoLine
-    }
+    typealias FoundLine = Memos.FoundLine
 
     /// Every memo's unticked ToDo lines, newest memo first, for 가져오기. Flush the box first so
     /// lines typed a moment ago count.
     func todoLines(calendar: Calendar) -> [FoundLine] {
-        let notes = (try? context.fetch(FetchDescriptor<DiaryNote>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]))) ?? []
-        var names: [String: [UUID: String?]] = [:]
-        return notes.flatMap { note -> [FoundLine] in
-            guard let period = Memos.period(of: note, calendar: calendar),
-                  let text = MemoText.decodeIfReadable(note.body) else { return [] }
-            let slot = Self.slot(period)
-            if names[slot] == nil { names[slot] = labels(in: period) }
-            let name = names[slot]?[note.id] ?? nil
-            return MemoTodoLines.find(in: text).map { FoundLine(period: period, note: note.id, name: name, line: $0) }
-        }
+        (try? Memos.todoLines(calendar: calendar, in: context)) ?? []
     }
 
     /// Changes a stored memo: through the box when it is the one open, so its unsaved letters are

@@ -238,6 +238,34 @@ public enum Memos {
         Period(key: note.periodKey, scope: note.scope, calendar: calendar)
     }
 
+    /// A line found in a memo for 가져오기: the memo's period and id, and its name where the period
+    /// has more than its one memo without a name.
+    public struct FoundLine: Sendable {
+        public var period: Period
+        public var note: UUID
+        public var name: String?
+        public var line: MemoTodoLine
+    }
+
+    /// Every memo's unticked ToDo lines, newest memo first, for 가져오기 (the Mac's panel and the
+    /// phone's sheet). Save the open memo first so lines typed a moment ago count.
+    public static func todoLines(calendar: Calendar, in context: ModelContext) throws -> [FoundLine] {
+        let all = try context.fetch(FetchDescriptor<DiaryNote>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]))
+        var labels: [String: [UUID: String]] = [:]
+        return all.flatMap { note -> [FoundLine] in
+            guard let period = period(of: note, calendar: calendar),
+                  let text = MemoText.decodeIfReadable(note.body) else { return [] }
+            let slot = SyncKey.note(scope: period.scope, periodKey: period.key)
+            if labels[slot] == nil {
+                let mates = (try? notes(for: period, in: context)) ?? []
+                // A period's one memo without a name goes by the period alone.
+                labels[slot] = mates.count == 1 && mates[0].title.isEmpty ? [:]
+                    : Dictionary(uniqueKeysWithValues: zip(mates.map(\.id), names(mates.map(\.title))))
+            }
+            return MemoTodoLines.find(in: text).map { FoundLine(period: period, note: note.id, name: labels[slot]?[note.id], line: $0) }
+        }
+    }
+
     /// After the period's last deletion from before V4 (a tombstone named by period), even one
     /// stamped ahead by a faster clock elsewhere, so the new memo is not taken for the deleted one.
     private static func afterLegacyDeletion(of period: Period, in context: ModelContext, now: Date) throws -> Date {

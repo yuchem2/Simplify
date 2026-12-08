@@ -553,8 +553,9 @@ private struct TimeBlock: View {
                     // With patterns on, the title starts with its calendar's shape; the bar keeps the colour.
                     HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceXs) {
                         if showsPatterns {
+                            // Its middle on the middle of the first line's letters, as the 할 일 rows.
                             Mark(isSelected ? .onInk : look.ink, size: 8, shape: look.shape)
-                                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + NSFont.systemFont(ofSize: narrow ? 11 : 12).capHeight / 2 }
                         }
                         title.textStyle(narrow ? .cell : .small).fontWeight(.semibold).lineLimit(narrow && height >= 32 ? 2 : 1)
                     }

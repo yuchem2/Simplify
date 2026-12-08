@@ -481,6 +481,26 @@ final class PhoneMemos {
         }
     }
 
+    /// 할 일 › 가져오기's memo lines, read after the open memo is saved so lines just typed count.
+    func todoLines(calendar: Calendar) -> [Memos.FoundLine] {
+        flush()
+        return (try? Memos.todoLines(calendar: calendar, in: context)) ?? []
+    }
+
+    /// Changes a stored memo (가져오기's chips): the open one through its rules and save timer, so
+    /// its letters are kept; another straight in the store.
+    func rewrite(note id: UUID, _ change: (inout AttributedString) -> Void) {
+        if id == noteID {
+            apply(change)
+            return
+        }
+        guard let note = (try? Memos.note(id: id, in: context)) ?? nil, var text = MemoText.decodeIfReadable(note.body) else { return }
+        change(&text)
+        guard (try? Memos.save(text, note: id, in: context)) == true else { context.rollback(); return }
+        WidgetRefresh.request()
+        onLocalChange?()
+    }
+
     /// Runs a change of the format bar through the memo's rules, then shows it.
     private func apply(_ body: (inout AttributedString) -> Void) {
         beginChange()

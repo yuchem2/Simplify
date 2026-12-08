@@ -209,7 +209,11 @@ struct TodoList: View {
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceS) {
                         if let label = entry.label {
-                            Mark(label.ink, size: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                            // Its middle on the middle of the first line's letters (half the item
+                            // font's capital height over the baseline), not sitting on the baseline.
+                            Mark(label.ink, size: 8).alignmentGuide(.firstTextBaseline) {
+                                $0[VerticalAlignment.center] + NSFont.systemFont(ofSize: 14).capHeight / 2
+                            }
                         }
                         let color = isChosen ? Color.onInk : entry.isDone ? Color.inkSoft : Color.ink
                         Text(entry.title)
@@ -371,45 +375,7 @@ private struct EndLine: View {
     }
 }
 
-/// Short names for periods under ToDos and in 넘기기.
-enum TodoNames {
-    /// `11/2`, `11월 1주차`, `11월`; today's day reads `11/6 오늘`.
-    static func short(_ period: Period, now: Date = .now) -> String {
-        let c = period.calendar.dateComponents([.month, .day], from: period.start)
-        switch period.scope {
-        case .day: return "\(c.month!)/\(c.day!)" + (period.contains(now) ? " 오늘" : "")
-        case .week: return period.title
-        case .month: return "\(c.month!)월"
-        }
-    }
-
-    /// `11월 2일`, `11월 1주차`, `2026년 11월`, for lists that mix periods; the period holding
-    /// today says so after it (`11월 6일 · 오늘`, `11월 1주차 · 이번 주`, `2026년 11월 · 이번 달`).
-    static func long(_ period: Period, now: Date = .now) -> String {
-        let c = period.calendar.dateComponents([.month, .day], from: period.start)
-        let name = switch period.scope {
-        case .day: "\(c.month!)월 \(c.day!)일"
-        case .week, .month: period.title
-        }
-        guard period.contains(now) else { return name }
-        let current = switch period.scope {
-        case .day: "오늘"
-        case .week: "이번 주"
-        case .month: "이번 달"
-        }
-        return "\(name) · \(current)"
-    }
-
-    /// The right column of a menu line: `11.4`, `11월 2주차`, `12월`.
-    static func menuDetail(_ period: Period) -> String {
-        let c = period.calendar.dateComponents([.month, .day], from: period.start)
-        switch period.scope {
-        case .day: return "\(c.month!).\(c.day!)"
-        case .week: return period.title
-        case .month: return "\(c.month!)월"
-        }
-    }
-
+extension TodoNames {
     /// 넘기기's quick choices, in groups: the next period of each size, then this row's own week
     /// and month. The period the row is in is left out.
     static func passTargets(from period: Period) -> [[TodoTargets.Target]] {

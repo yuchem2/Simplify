@@ -432,8 +432,9 @@ struct DayEvents: View {
                 .frame(width: 58, alignment: .leading)
             // The mark stays on the first line when a long title wraps.
             HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceM) {
+                // Its middle on the middle of the first line's letters, as the 할 일 rows.
                 EventMark(occurrence: slot.occurrence, source: source, size: 10)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + NSFont.systemFont(ofSize: 14).capHeight / 2 }
                 let color = chosen ? Color.onInk : isPast ? Color.inkSoft : EventTime.titleColor(slot.occurrence, source: source)
                 let title = Text(slot.occurrence.title)
                     .textStyle(.item)
