@@ -102,8 +102,9 @@ public enum WidgetStore {
         let sources = (try? context.fetch(FetchDescriptor<CalendarSource>())) ?? []
         let visible = Set(sources.filter(\.isVisible).map(\.id))
         let styles = CalendarStyles.all(in: defaults)
+        let keys = CalendarKey.keys(sources: sources, accounts: accounts)
         let calendars = Dictionary(sources.map {
-            ($0.id, WidgetCalendar(look: (styles[$0.id] ?? CalendarStyle()).look(auto: $0.palette, isHoliday: $0.isHoliday),
+            ($0.id, WidgetCalendar(look: (CalendarStyles.style(for: $0.id, key: keys[$0.id], in: styles) ?? CalendarStyle()).look(auto: $0.palette, isHoliday: $0.isHoliday),
                                    isReminderList: reminderAccounts.contains($0.accountID), isHoliday: $0.isHoliday, name: $0.name))
         }) { first, _ in first }
 

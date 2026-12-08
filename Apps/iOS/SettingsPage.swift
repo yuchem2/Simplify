@@ -14,8 +14,6 @@ struct SettingsPage: View {
     @State private var pickingFolder = false
     @State private var choosingDriveAccount = false
     @State private var addingICloud = false
-    /// The Apple ID of an iCloud account being connected again; it stays as it is in the sheet.
-    @State private var reconnectingAppleID: String?
     @State private var shownAccount: CalendarController.Account?
 
     var body: some View {
@@ -64,7 +62,7 @@ struct SettingsPage: View {
             }
             Button("다른 계정으로 로그인") { useDrive(nil) }
         }
-        .sheet(isPresented: $addingICloud) { ICloudSheet(calendars: calendars, knownAppleID: reconnectingAppleID) }
+        .sheet(isPresented: $addingICloud) { ICloudSheet(calendars: calendars) }
         .sheet(item: $shownAccount) { account in AccountSheet(account: account, calendars: calendars) }
         #if DEBUG && targetEnvironment(simulator)
         .task { if PhoneSample.shot == "icloud" { addingICloud = true } }
@@ -88,8 +86,8 @@ struct SettingsPage: View {
         .contentShape(Rectangle())
     }
 
-    /// As the Mac's 다시 연결: Google signs in again to the same account, iCloud asks for a new
-    /// app-specific password under the same Apple ID.
+    /// As the Mac's 다시 연결: Google signs in again to the same account, iCloud asks for calendar access again.
+    /// Another Apple ID over CalDAV cannot be connected again here: its sheet explains and offers 연결 끊기.
     private func reconnect(_ account: CalendarController.Account) {
         switch account.provider {
         case .google:
@@ -98,9 +96,8 @@ struct SettingsPage: View {
                     try await webAuth.authenticate(using: url, callbackURLScheme: scheme, preferredBrowserSession: .shared)
                 }
             }
-        case .icloud:
-            reconnectingAppleID = account.email
-            addingICloud = true
+        case .icloud where CalendarController.isCalDAVICloud(account): shownAccount = account
+        case .icloud: addingICloud = true
         case .reminders: break
         }
     }
@@ -114,7 +111,7 @@ struct SettingsPage: View {
                 if chosen == nil { Label("마지막으로 쓴 캘린더", systemImage: "checkmark") } else { Text("마지막으로 쓴 캘린더") }
             }
             ForEach(calendars.writableSources, id: \.0.id) { account, sources in
-                Section("\(account.provider.label) · \(account.email)") {
+                Section(account.title) {
                     ForEach(sources) { source in
                         Button { calendars.preferredNewEventSource = source.id } label: {
                             if chosen?.id == source.id { Label(source.name, systemImage: "checkmark") } else { Text(source.name) }
@@ -138,23 +135,28 @@ struct SettingsPage: View {
         if account.status == .needsReauth { return "다시 연결해야 해요" }
         if let problem = calendars.problems[account.id] { return problem }
         let kind = account.provider == .google ? "Google · " : ""
-        if case .offline(let last) = calendars.status {
+        // Accounts read on the device (EventKit, reminders) are not offline.
+        if CalendarController.usesNetwork(account), case .offline(let last) = calendars.status {
             return kind + "오프라인" + (last.map { " · \(DateText.shortClock($0, calendar: model.calendar))에 맞췄어요" } ?? "")
         }
         return kind + "캘린더 \(account.calendarCount)개"
     }
 
+    /// One "+ 계정 추가" that asks which, as the Mac's 계정 추가 menu.
     @ViewBuilder private var addRows: some View {
-        Button { addGoogle() } label: {
-            Text("+ Google 계정 추가").font(.system(size: 15)).foregroundStyle(calendars.canUseGoogle ? Color.ink : Color.inkFaint)
+        Menu {
+            Button("Google") { addGoogle() }.disabled(!calendars.canUseGoogle)
+            Button("iCloud") { addingICloud = true }
+        } label: {
+            Text("+ 계정 추가").font(.system(size: 15)).foregroundStyle(Color.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Metrics.spaceXl).padding(.top, Metrics.spaceM + 2)
                 .padding(.bottom, calendars.canUseGoogle ? Metrics.spaceM + 2 : 0)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!calendars.canUseGoogle || calendars.addState == .signingIn)
-        // Outside the button, so the reason reads in soft ink rather than the disabled faint.
+        .disabled(calendars.addState == .signingIn)
+        // Why Google is greyed in the menu, in soft ink under the row.
         Group {
             if !calendars.canUseGoogle {
                 Text("이 빌드에는 iPhone용 Google 로그인 정보가 없어서 Google 캘린더를 연결할 수 없어요.")
@@ -164,10 +166,6 @@ struct SettingsPage: View {
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(.shadeSoft).frame(height: Metrics.line) }
-        Button { reconnectingAppleID = nil; addingICloud = true } label: {
-            Text("+ iCloud 계정 추가").font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading).settingsRow()
-        }
-        .buttonStyle(.plain)
         addStatus
     }
 
@@ -337,6 +335,9 @@ private struct AccountSheet: View {
             Spine()
             ScrollView {
                 VStack(spacing: 0) {
+                    if account.status == .needsReauth, CalendarController.isCalDAVICloud(account) {
+                        NoticeBar(CalendarController.calDAVReconnectNotice).padding(Metrics.spaceXl)
+                    }
                     ForEach(sources) { source in
                         HStack(spacing: Metrics.spaceM + 2) {
                             // A holiday calendar stays red words; its look is not the person's to pick.
@@ -476,75 +477,44 @@ private struct StylePicker: View {
     }
 }
 
-/// Apple ID and an app-specific password, checked against iCloud. Connecting a known account
-/// again (`knownAppleID`) keeps its Apple ID and asks only for a new password, as on the Mac.
+/// Access to the iPhone's calendars, asked for once; the iCloud calendars it is signed in to come in
+/// (`CalendarController.addICloud`). Turned down, only Settings can turn it on again.
 private struct ICloudSheet: View {
     let calendars: CalendarController
-    let knownAppleID: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @State private var appleID: String
-    @State private var password = ""
-
-    init(calendars: CalendarController, knownAppleID: String?) {
-        self.calendars = calendars
-        self.knownAppleID = knownAppleID
-        _appleID = State(initialValue: knownAppleID ?? "")
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.spaceL) {
             HStack {
                 Button("취소") { dismiss() }.buttonStyle(DrawnButtonStyle(.plain))
                 Spacer()
-                Text(knownAppleID == nil ? "iCloud 계정 추가" : "iCloud 다시 연결").font(.system(size: 15, weight: .semibold))
+                Text("iCloud 캘린더").font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Button("연결") {
+                Button("허용") {
                     Task {
-                        await calendars.addICloudAccount(appleID: appleID, password: password)
+                        await calendars.addICloud()
                         if case .done = calendars.addState { dismiss() }
                     }
                 }
                 .buttonStyle(DrawnButtonStyle(.primary))
-                .disabled(appleID.isEmpty || password.isEmpty || calendars.addState == .signingIn)
+                .disabled(calendars.addState == .signingIn)
             }
-            // The Mac's guide (SettingsModal `iCloudForm`), scrolling under the bar above.
-            ScrollView {
-                VStack(alignment: .leading, spacing: Metrics.spaceL) {
-                    Text("iCloud 캘린더 일정을 이 iPhone으로 가져와요. Apple ID 암호 대신, 이 앱에만 쓰는 앱 전용 암호로 연결해요.")
-                    VStack(alignment: .leading, spacing: Metrics.spaceXs) {
-                        Text("앱 전용 암호 만들기").fontWeight(.semibold)
-                        HStack(spacing: Metrics.spaceM) {
-                            Text("1. account.apple.com에 로그인해요.")
-                            Button("열기") { openURL(URL(string: "https://account.apple.com/account/manage")!) }
-                                .buttonStyle(DrawnButtonStyle(.text))
-                        }
-                        Text("2. 로그인 및 보안 › 앱 전용 암호에서 새 암호를 만들어요. 이름은 \"Simplify\"면 돼요.")
-                        Text("3. 나온 암호를 아래에 붙여 넣어요.")
-                        Text("이중 인증을 켠 계정에서만 앱 전용 암호를 만들 수 있어요.")
-                            .font(.system(size: 12)).foregroundStyle(.inkSoft)
-                            .padding(.top, Metrics.spaceXxs)
-                    }
-                    TextField("name@icloud.com", text: $appleID).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never)
-                        .padding(Metrics.spaceM).overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))
-                        .disabled(knownAppleID != nil)
-                        .foregroundStyle(knownAppleID == nil ? Color.ink : Color.inkSoft)
-                        .accessibilityLabel("Apple ID")
-                    SecureField("abcd-efgh-ijkl-mnop", text: $password)
-                        .padding(Metrics.spaceM).overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))
-                        .accessibilityLabel("앱 전용 암호")
-                    // `KeychainCredentialStore` keeps it out of iCloud Keychain (not synchronizable).
-                    Text("암호는 이 iPhone의 키체인에만 저장해요.").font(.system(size: 12)).foregroundStyle(.inkSoft)
-                    if case .failed(let message) = calendars.addState { NoticeBar(message) }
-                }
+            Text("캘린더 접근을 허용하면 이 기기에 로그인된 iCloud 캘린더가 보여요.")
                 .fixedSize(horizontal: false, vertical: true)
+            if case .failed(let message) = calendars.addState {
+                NoticeBar(message)
+                if CalendarController.isAccessDenial(message) {
+                    Button("설정 열기") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+                        .buttonStyle(DrawnButtonStyle(.text))
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
+            Spacer(minLength: 0)
         }
         .font(.system(size: 15))
         .padding(Metrics.spaceXl)
         .foregroundStyle(.ink)
-        .presentationDetents([.large])
+        .presentationDetents([.medium])
         .presentationBackground(Color.paper)
     }
 }

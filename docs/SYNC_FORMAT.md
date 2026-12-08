@@ -3,7 +3,7 @@
 Simplify는 메모, 할 일, 공유 설정을 기기끼리 맞출 때 서버를 따로 두지 않아요. 여러 기기가 함께 보는 저장소에 기기마다 폴더 하나씩을 두고 서로 읽어요. 이 문서는 그 파일과 폴더의 형식을 정해요. Mac, iOS와 나중에 만들 Android 앱은 모두 이 문서를 기준으로 읽고 써요.
 
 - 현재 형식: **format 3** (기기마다 메모·할 일·설정 파일 3개). format 1·2(기기마다 파일 1개)는 읽기만 해요.
-- 기준 예시: [`Packages/SimplifyKit/Tests/SimplifyKitTests/Fixtures/sync-format3/`](../Packages/SimplifyKit/Tests/SimplifyKitTests/Fixtures/sync-format3/)(`notes.json`, `todos.json`, `settings.json`). 같은 내용을 format 2로 쓴 `sync-format2.json`도 있어요.
+- 기준 예시: [`Packages/SimplifyKit/Tests/SimplifyKitTests/Fixtures/sync-format3/`](../Packages/SimplifyKit/Tests/SimplifyKitTests/Fixtures/sync-format3/)(`notes.json`, `todos.json`, `settings.json`). `settings.json`은 옛 캘린더 id 키를 쓴 예시이고, 캘린더 키로 쓴 설정 예시는 `settings-keys.json`이에요. 같은 내용을 format 2로 쓴 `sync-format2.json`도 있어요.
 - 고정 테스트: `SyncFormatTests`. format 3 예시를 쓴 결과가 바이트 하나까지 같아야 하고, 세 파일을 모아 읽은 결과와 format 2 예시를 읽은 결과가 같아야 통과해요. 테스트가 깨지면 형식이 바뀐 거예요. 바뀐 만큼 이 문서와 예시 파일을 같이 고치고, 옛 앱이 읽지 못하는 변경이면 `format`도 올려요(3장 형식 버전 규칙).
 - 코드: `Packages/SimplifyKit/Sources/SimplifyKit/`
   - `Sync/`: `SyncFile.swift`, `DiarySync.swift`, `SyncStore.swift`, `FolderSyncStore.swift`, `DriveSyncStore.swift`, `SyncMerge.swift`, `SyncKey.swift`, `SyncRecords.swift`, `SyncedSettings.swift`, `AttachmentSync.swift`
@@ -192,7 +192,7 @@ Simplify Sync/
 | --- | --- |
 | 불리언 | `{"bool":{"_0":true}}` |
 | 정수 | `{"int":{"_0":2}}` |
-| 문자열 | `{"string":{"_0":"google:104857600123456789012|primary"}}` |
+| 문자열 | `{"string":{"_0":"apple:icloud:집"}}` |
 | 캘린더 모양 | `{"style":{"_0":{"hex":"#3366CC","palette":"teal","shape":"diamond"}}}` (세 키 모두 생략 가능. 다 비어 있으면 "고르지 않음"과 같아요) |
 
 공유하는 설정은 아래뿐이에요. 목록에 없는 키는 읽을 때 무시해요.
@@ -203,8 +203,33 @@ Simplify Sync/
 | `firstWeekday` | 정수 | 주 시작 요일. 2(월요일)만 뜻이 있고 그 밖의 값은 1(일요일)로 읽어요 | 1 |
 | `showsCellTimes` | 불리언 | 달 칸에 시각 보이기 | **true** |
 | `showsCompletedReminders` | 불리언 | 끝난 미리알림 보이기 | false |
-| `newEventSourceID` | 문자열 | 새 일정을 넣을 캘린더 id | 없음 |
-| `calendarStyles|<캘린더 id>` | 캘린더 모양 | 캘린더마다 고른 색·모양 | 캘린더 자체 색 |
+| `newEventSourceID` | 문자열 | 새 일정을 넣을 캘린더 키 (옛 앱이 쓴 값은 캘린더 id) | 없음 |
+| `calendarStyles|<캘린더 키>` | 캘린더 모양 | 캘린더마다 고른 색·모양 | 캘린더 자체 색 |
+| `calendarStyles|<캘린더 id>` | 캘린더 모양 | 옛 앱이 쓴 같은 설정. 새 앱은 읽고, 키로 색을 고를 때 지워요(값 없음과 새 `changedAt`) | |
+
+#### 캘린더 키
+
+기기와 연결 방식(CalDAV, EventKit)이 달라도 같은 캘린더를 가리키는 이름이에요. 형식은 `<서비스>:<계정>:<캘린더 이름>`이에요.
+
+| 캘린더 | 키 |
+| --- | --- |
+| iCloud 캘린더 (CalDAV로 읽든 기기의 캘린더 앱으로 읽든) | `apple:icloud:<이름>` |
+| 미리알림 목록 | `apple:reminders:<이름>` |
+| Google 캘린더 | `google:<계정 이메일, 소문자>:<이름>` |
+
+- 이름은 NFC로 맞추고 앞뒤의 유니코드 공백과 줄바꿈(Swift `whitespacesAndNewlines`)을 지워요. 대소문자는 그대로 둬요.
+- 한 계정 안에 이름이 같은 캘린더가 있으면 서비스가 주는 목록 순서대로 두 번째부터 `#2`, `#3`을 붙여요(예: `apple:icloud:업무#2`). 이 순서는 기기마다 다를 수 있어서, 이름이 같은 캘린더끼리는 색이 바뀌어 보일 수 있어요.
+- 캘린더 이름을 바꾸면 고른 색·모양은 따라가지 않아요.
+- iCloud 키에는 Apple ID가 들어가지 않아서, Apple ID가 달라도 이름이 같은 iCloud 캘린더끼리는 색·모양을 같이 써요(알려진 제한).
+- 이 기기에 로그인된 Apple ID가 아닌 iCloud 계정(앱 전용 암호로 연결해 둔 다른 Apple ID)은 EventKit으로 바뀌지 않고 CalDAV로 계속 읽어요. CalDAV iCloud 계정이 하나뿐이고 그 계정의 캘린더 이름이 모두 기기 iCloud에도 있을 때만 같은 계정으로 보고 바꿔요. 둘 이상이면 기본 캘린더 이름("캘린더" 등)이 겹칠 수 있어서 하나도 저절로 바꾸지 않아요.
+- 예: `calendarStyles|apple:icloud:집`, `calendarStyles|google:me@example.com:업무`. 키에도 `:`와 `|`가 들어갈 수 있어서, 키는 첫 `|` 뒤 전체예요.
+
+새 앱은 캘린더를 다시 읽을 때마다 그 기기에 있는 캘린더로 옛 값을 키로 옮겨요. 이미 옮긴 값은 다시 바뀌지 않아요.
+- `calendarStyles|<캘린더 id>`는 `calendarStyles|<캘린더 키>`로 같은 `changedAt`과 함께 복사해요. 키 쪽에 더 나중에 고른 값이 있으면 옮기지 않고, 나중에 id 쪽 `changedAt`이 더 새로워지면(옛 앱에서 다시 고르면) 다시 옮겨요. 옛 값은 옛 앱을 위해 남겨 둬요.
+- 읽을 때는 키를 먼저 보고, 없으면 캘린더 id 쪽을 봐요.
+- 키로 색을 새로 고르면 같은 캘린더의 옛 id 쪽 값은 "고르지 않음"으로 지워요(그래야 키 쪽을 자동으로 되돌렸을 때 옛 색이 다시 보이지 않아요).
+- `newEventSourceID`가 캘린더 id면 그 캘린더의 키로 바꿔 쓰고 `changedAt`을 옛 값의 시각보다 1ms 뒤로 찍어요. 그래야 옛 id를 그대로 가진 기기와는 같은 시각이 되지 않아 키가 이기고, 다른 기기에서 그 뒤에 새로 고른 값은 여전히 이겨요.
+- 형식 번호(3)는 그대로예요. 옛 앱은 모르는 키를 건너뛰고, 키로 된 `newEventSourceID`는 못 찾으면 "마지막으로 쓴 캘린더"로 읽어요.
 
 캘린더 id 형식은 `<계정 id>|<캘린더 원격 id>`예요.
 
@@ -212,6 +237,7 @@ Simplify Sync/
 | --- | --- | --- |
 | Google | `google:<ID 토큰의 sub>` | Google 캘린더 id (예: `primary`, `…@group.calendar.google.com`) |
 | iCloud | `icloud:<CalDAV principal 경로>` (예: `icloud:/123456789/principal/`) | 캘린더 모음의 절대 URL |
+| iCloud (기기의 캘린더 앱, EventKit) | `apple:icloud` | EventKit 캘린더 id |
 | 미리알림 (Mac) | `reminders:local` | 미리알림 목록 id |
 
 예: `calendarStyles|google:104857600123456789012|primary`. 캘린더 id에도 `|`가 들어 있어서, 키는 첫 `|` 뒤 전체가 캘린더 id예요.

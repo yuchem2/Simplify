@@ -87,33 +87,74 @@ public struct CalendarStyle: Codable, Hashable, Sendable {
 
 /// The picked styles of every calendar, in the App Group's defaults so the widgets draw the same.
 /// Kept apart from the calendar cache, whose file every build of the app and widgets opens.
+///
+/// Kept by calendar key (`CalendarKey`), so an iCloud calendar keeps its style whether CalDAV or
+/// EventKit reads it, and on every device. Styles picked before keys sit under the calendar id;
+/// `migrate` copies them to the key, and `style(for:)` still falls back to them.
 public enum CalendarStyles {
     static let key = "calendarStyles"
 
-    /// By calendar id (`<account id>|<provider calendar id>`).
+    /// By calendar key, or by calendar id (`<account id>|<provider calendar id>`) from before keys.
     public static func all(in defaults: UserDefaults) -> [String: CalendarStyle] {
         guard let data = defaults.data(forKey: key) else { return [:] }
         return (try? JSONDecoder().decode([String: CalendarStyle].self, from: data)) ?? [:]
     }
 
-    /// Stores `style` for a calendar; an empty one removes it. The other devices follow (stage 9).
-    public static func set(_ style: CalendarStyle, for sourceID: String, in defaults: UserDefaults) {
+    /// The style picked for a calendar: under its key, else under its id.
+    public static func style(for sourceID: String, key: String?, in styles: [String: CalendarStyle]) -> CalendarStyle? {
+        key.flatMap { styles[$0] } ?? styles[sourceID]
+    }
+
+    /// Stores `style` for a calendar under its key (its id when it has none); an empty one removes
+    /// it. The other devices follow (stage 9). A style still under the id goes, so it cannot show
+    /// through again once the key's is set back to 자동.
+    public static func set(_ style: CalendarStyle, for sourceID: String, key: String? = nil, in defaults: UserDefaults) {
         var styles = all(in: defaults)
         let kept = style.isEmpty ? nil : style
-        guard styles[sourceID] != kept else { return }
-        styles[sourceID] = kept
+        let id = key ?? sourceID
+        let old = id != sourceID && styles[sourceID] != nil
+        guard styles[id] != kept || old else { return }
+        styles[id] = kept
+        if old { styles[sourceID] = nil }
         save(styles, in: defaults)
-        SyncedSettings.stamp(SyncedSettings.stylePrefix + sourceID, in: defaults)
+        if old { SyncedSettings.stamp(SyncedSettings.stylePrefix + sourceID, in: defaults) }
+        SyncedSettings.stamp(SyncedSettings.stylePrefix + id, in: defaults)
     }
 
     /// Forgets the styles of an account's calendars, when it is disconnected. Only on this device:
     /// accounts are each device's own, so another device that still has the account keeps them,
     /// and they come back here with the next sync, ready for when it is connected again.
-    public static func remove(account accountID: String, in defaults: UserDefaults) {
+    /// `keys` (`CalendarKey.keys`, made before the account went) names the keys to forget too;
+    /// a key another account's calendar still has stays (iCloud read by CalDAV and by EventKit).
+    public static func remove(account accountID: String, keys: [String: String] = [:], in defaults: UserDefaults) {
         let styles = all(in: defaults)
-        let gone = styles.keys.filter { $0.hasPrefix(accountID + "|") }
+        let others = Set(keys.filter { !$0.key.hasPrefix(accountID + "|") }.values)
+        let ownKeys = Set(keys.filter { $0.key.hasPrefix(accountID + "|") }.values).subtracting(others)
+        let gone = styles.keys.filter { $0.hasPrefix(accountID + "|") || ownKeys.contains($0) }
         save(styles.filter { !gone.contains($0.key) }, in: defaults)
         SyncedSettings.forgetStamps(gone.map { SyncedSettings.stylePrefix + $0 }, in: defaults)
+    }
+
+    /// Copies styles kept under a calendar id to that calendar's key, with the time they were
+    /// picked, unless the key holds a newer choice. The id's copy stays for older app versions.
+    /// Safe to run on every reload: once copied, nothing changes.
+    public static func migrate(keys: [String: String], in defaults: UserDefaults) {
+        var styles = all(in: defaults)
+        var stamps = SyncedSettings.stamps(in: defaults)
+        var changed = false
+        for (sourceID, key) in keys {
+            guard let style = styles[sourceID], styles[key] != style else { continue }
+            let picked = stamps[SyncedSettings.stylePrefix + sourceID] ?? SyncedSettings.chosenLongAgo.timeIntervalSinceReferenceDate
+            let keyPicked = stamps[SyncedSettings.stylePrefix + key]
+                ?? (styles[key] == nil ? SyncedSettings.neverChosen : SyncedSettings.chosenLongAgo).timeIntervalSinceReferenceDate
+            guard picked > keyPicked else { continue }
+            styles[key] = style
+            stamps[SyncedSettings.stylePrefix + key] = stamps[SyncedSettings.stylePrefix + sourceID]
+            changed = true
+        }
+        guard changed else { return }
+        save(styles, in: defaults)
+        defaults.set(stamps, forKey: SyncedSettings.stampsKey)
     }
 
     static func save(_ styles: [String: CalendarStyle], in defaults: UserDefaults) {

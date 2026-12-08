@@ -167,7 +167,7 @@ struct EventEditorView: View {
         .inkMenu(isPresented: $isCalendarOpen) {
             calendars.writableSources.enumerated().flatMap { index, group in
                 let (account, sources) = group
-                return (index > 0 ? [InkMenuEntry.divider] : []) + [.section("\(account.provider.label) · \(account.email)")]
+                return (index > 0 ? [InkMenuEntry.divider] : []) + [.section(account.title)]
                     + sources.map { source in
                         .item(source.name, swatch: InkMenuSwatch(source.look.ink, shape: source.look.shape), checked: editor.fields.sourceID == source.id) {
                             editor.fields.sourceID = source.id

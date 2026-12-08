@@ -238,6 +238,22 @@ struct EventWriterTests {
         #expect(await writer.pending.map(\.status) == [.waiting])
     }
 
+    /// Offline holds only the network account: a write to another (EventKit, reminders) still goes,
+    /// and the held account keeps its order for the next round.
+    @Test func offlineHoldsOnlyItsAccount() async throws {
+        let provider = RecordingProvider()
+        await provider.refuse { $0.hasPrefix("update A") ? .offline : nil }
+        let writer = EventWriter(fileURL: tempFile())
+        await writer.update(event("A", "a"), to: draft("A1", event("A", "a")), scope: .allOccurrences, in: google, accountID: account)
+        await writer.update(event("B", "b"), to: draft("B1", event("B", "b")), scope: .allOccurrences, in: google, accountID: account)
+        await writer.update(event("C", "c"), to: draft("C1", event("C", "c")), scope: .allOccurrences, in: google, accountID: "icloud:eventkit")
+        #expect(await writer.flush(calendar: seoul) { _ in provider } == ["icloud:eventkit"])
+        #expect(await provider.calls == ["update C C1"], "B waits behind A")
+        await provider.refuse { _ in nil }
+        #expect(await writer.flush(calendar: seoul) { _ in provider } == [account])
+        #expect(await provider.calls == ["update C C1", "update A A1", "update B B1"])
+    }
+
     // MARK: Overlay
 
     var october: DateInterval { DateInterval(start: kst(10, 1), end: kst(11, 1)) }

@@ -93,7 +93,7 @@ public actor RemindersProvider: CalendarProvider {
         }
     }
 
-    private static func hex(_ color: CGColor?) -> String? {
+    static func hex(_ color: CGColor?) -> String? {
         guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
               let parts = color?.converted(to: srgb, intent: .defaultIntent, options: nil)?.components, parts.count >= 3 else { return nil }
         return String(format: "#%02x%02x%02x", Int(parts[0] * 255), Int(parts[1] * 255), Int(parts[2] * 255))

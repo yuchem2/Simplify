@@ -66,8 +66,8 @@ public actor EventWriter {
 
     /// Sends what waits, oldest first, and returns the accounts something reached; sync those.
     ///
-    /// Being offline stops the round. A server hiccup or a lost sign-in holds that account's
-    /// writes for the next round. A refusal (a conflict, a read-only calendar) marks that write
+    /// Being offline, a server hiccup or a lost sign-in holds that account's writes (in order) for
+    /// the next round; other accounts go on, so EventKit and reminder writes still go out offline. A refusal (a conflict, a read-only calendar) marks that write
     /// failed and holds later writes to the same event behind it, while the rest go on.
     public func flush(calendar: Calendar, provider: @Sendable (String) async throws -> any CalendarProvider) async -> [String] {
         guard !isFlushing else {
@@ -97,11 +97,9 @@ public actor EventWriter {
                         mark(id, .sent(at: .now))
                         if !reached.contains(write.accountID) { reached.append(write.accountID) }
                         progress = true
-                    } catch CalendarSyncError.offline {
-                        return reached
                     } catch is CancellationError {
                         return reached
-                    } catch let error as CalendarSyncError where error.needsReconnect || Self.isTransient(error) {
+                    } catch let error as CalendarSyncError where error == .offline || error.needsReconnect || Self.isTransient(error) {
                         heldAccounts.insert(write.accountID)
                     } catch {
                         // A new event deleted while it was on its way: refused, there is nothing left to do.

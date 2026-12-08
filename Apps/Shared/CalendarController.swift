@@ -26,6 +26,9 @@ final class CalendarController {
         let status: CalendarAccount.Status
         let lastSyncedAt: Date?
         let calendarCount: Int
+
+        /// `Google · me@example.com`; plain `iCloud` for the iCloud read through EventKit, which has no Apple ID to show.
+        var title: String { email == provider.label ? email : "\(provider.label) · \(email)" }
     }
 
     struct Source: Identifiable, Hashable {
@@ -84,6 +87,8 @@ final class CalendarController {
     private(set) var sources: [String: Source] = [:] {
         didSet { if sources != oldValue { WidgetRefresh.request() } }
     }
+    /// Each calendar's key across devices and engines (`CalendarKey`), by calendar id.
+    private(set) var calendarKeys: [String: String] = [:]
     private(set) var status: Status = .noAccounts
     private(set) var addState: AddState = .idle
     /// The kind of account `addState` is about.
@@ -141,6 +146,8 @@ final class CalendarController {
     private let tokens: TokenStore
     private let credentials: CalDAVCredentialStore
     private let reminders = RemindersProvider()
+    /// One for the app's life: it remembers new events' ids until the next read finds them.
+    private let eventKit = EventKitProvider()
     /// Every event change goes through here, so offline changes wait and go out in order.
     private let writer: EventWriter
     private let oauth: GoogleOAuth?
@@ -159,7 +166,10 @@ final class CalendarController {
     private var cachedSnapshots: [EventSnapshot] = []
     private var isSyncing = false
     private var syncAllPending = false
-    private var remindersSyncPending = false
+    /// Accounts read from this device (reminders, iCloud through EventKit) with a read queued.
+    private var deviceSyncPending: Set<String> = []
+    /// The Calendar or Reminders app's changes come in storms (and after every write of ours): read once they settle.
+    private var deviceChangeDebounce: Task<Void, Never>?
     /// What the network monitor says; the only thing that gates syncing.
     private var networkReachable = true
     /// The last request failed for lack of network; shown, but never stops the next try.
@@ -215,9 +225,15 @@ final class CalendarController {
         let sourceModels = (try? context.fetch(FetchDescriptor<CalendarSource>(sortBy: [SortDescriptor(\.order)]))) ?? []
         let accountModels = (try? context.fetch(FetchDescriptor<CalendarAccount>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
         let reminderAccounts = Set(accountModels.filter { $0.provider == .reminders }.map(\.id))
+        calendarKeys = CalendarKey.keys(sources: sourceModels, accounts: accountModels)
+        // Choices kept by calendar id before keys move to the key; nothing happens once they have.
+        CalendarStyles.migrate(keys: calendarKeys, in: defaults)
+        NewEventCalendar.migrate(keys: calendarKeys, in: defaults)
+        let preferred = defaults.string(forKey: NewEventCalendar.preferredKey)
+        if preferred != preferredNewEventSource { preferredNewEventSource = preferred }
         let styles = CalendarStyles.all(in: defaults)
         sources = Dictionary(uniqueKeysWithValues: sourceModels.map {
-            let style = $0.isHoliday ? CalendarStyle() : styles[$0.id] ?? CalendarStyle()
+            let style = $0.isHoliday ? CalendarStyle() : CalendarStyles.style(for: $0.id, key: calendarKeys[$0.id], in: styles) ?? CalendarStyle()
             return ($0.id, Source(id: $0.id, accountID: $0.accountID, remoteID: $0.remoteID, timeZone: $0.timeZone, name: $0.name,
                            look: style.look(auto: $0.palette, isHoliday: $0.isHoliday), autoPalette: $0.palette, style: style, isVisible: $0.isVisible, isReadOnly: $0.isReadOnly, isHoliday: $0.isHoliday,
                            isReminderList: reminderAccounts.contains($0.accountID)))
@@ -292,11 +308,25 @@ final class CalendarController {
             }
         }
         pathMonitor.start(queue: .main)
-        // The Reminders app (or iCloud behind it) changed something: show it now, not next minute.
+        // The Reminders or Calendar app (or iCloud behind them) changed something: show it now, not next minute.
+        // The notice does not say which store changed, so both are read, once per burst.
         NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in await self?.syncReminders() }
+            Task { @MainActor in
+                guard let self else { return }
+                self.deviceChangeDebounce?.cancel()
+                self.deviceChangeDebounce = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(700))
+                    guard !Task.isCancelled, let self else { return }
+                    // syncOnDevice queues behind a running sync and merges repeats; reading fires no new notice.
+                    for account in self.accounts where !Self.usesNetwork(account) {
+                        await self.syncOnDevice(account.id)
+                    }
+                }
+            }
         }
         loop = Task { [weak self] in
+            // An earlier switch to EventKit cut short leaves CalDAV iCloud accounts behind.
+            await self?.replaceCalDAVICloud()
             while !Task.isCancelled {
                 await self?.syncAll()
                 #if os(macOS)
@@ -322,8 +352,9 @@ final class CalendarController {
         await serially { [self] in
             syncAllPending = false
             let ready = accounts.filter { account in
-                // Reminders need no network, and come back by themselves once access is turned on again.
+                // Reminders and EventKit need no network, and come back by themselves once access is turned on again.
                 if account.provider == .reminders { return account.status != .needsReauth || RemindersProvider.isAuthorized }
+                if account.id == EventKitProvider.accountID { return account.status != .needsReauth || EventKitProvider.isAuthorized }
                 // A build without a Google client ID leaves Google accounts as they are.
                 if account.provider == .google, oauth == nil { return false }
                 return account.status != .needsReauth && networkReachable
@@ -332,8 +363,9 @@ final class CalendarController {
             isSyncing = true
             status = .syncing
             // Changes still waiting go out first, so this round brings them back. One being sent
-            // already (a save just made) comes back with that save's own sync.
-            if networkReachable { await sendUnsentWrites() }
+            // already (a save just made) comes back with that save's own sync. Offline too: EventKit
+            // and reminders need no network; a network account answering offline holds only its own.
+            await sendUnsentWrites()
             for account in ready {
                 await sync(account.id)
             }
@@ -354,13 +386,19 @@ final class CalendarController {
     }
 
     /// Reads the reminders again after a change in the Reminders app.
-    /// Changes arrive in bursts (typing in the Reminders app, an iCloud download); one queued read covers them all.
     private func syncReminders() async {
-        guard !remindersSyncPending, let account = accounts.first(where: { $0.provider == .reminders }) else { return }
-        remindersSyncPending = true
+        guard let account = accounts.first(where: { $0.provider == .reminders }) else { return }
+        await syncOnDevice(account.id)
+    }
+
+    /// Reads an account kept on this device again after a change in the Reminders or Calendar app.
+    /// Changes arrive in bursts (typing there, an iCloud download); one queued read covers them all.
+    private func syncOnDevice(_ accountID: String) async {
+        guard !deviceSyncPending.contains(accountID) else { return }
+        deviceSyncPending.insert(accountID)
         await serially { [self] in
-            remindersSyncPending = false
-            await sync(account.id)
+            deviceSyncPending.remove(accountID)
+            await sync(accountID)
             reload()
             // A reminder ticked here was already drawn before the cache had it; the widgets read the cache.
             WidgetRefresh.request()
@@ -387,7 +425,26 @@ final class CalendarController {
         return nil
     }
 
+    /// Reminders and iCloud through EventKit are read from this device, with or without a network.
+    static func usesNetwork(_ account: Account) -> Bool {
+        account.provider != .reminders && account.id != EventKitProvider.accountID
+    }
+
+    /// An iCloud account still read over CalDAV (another Apple ID, or one not taken over yet).
+    /// Apple devices no longer connect it that way, so 다시 연결 explains instead.
+    static func isCalDAVICloud(_ account: Account) -> Bool {
+        account.provider == .icloud && account.id != EventKitProvider.accountID
+    }
+
+    static let calDAVReconnectNotice = "이 기기에 로그인된 iCloud가 아니에요. 연결을 끊거나 그 Apple ID로 이 기기에 로그인해 주세요."
+
+    /// A failure to add that only the system's privacy settings can fix.
+    static func isAccessDenial(_ message: String) -> Bool {
+        message == CalendarSyncError.calendarAccessDenied.message || message == CalendarSyncError.remindersAccessDenied.message
+    }
+
     private func provider(for accountID: String) throws -> any CalendarProvider {
+        if accountID == EventKitProvider.accountID { return eventKit }
         switch accounts.first(where: { $0.id == accountID })?.provider ?? .google {
         case .google:
             guard let oauth else { throw CalendarSyncError.needsReauth }
@@ -400,9 +457,11 @@ final class CalendarController {
         }
     }
 
-    private func sync(_ accountID: String) async {
-        // Only network accounts say anything about being offline; reminders sync without one.
-        let usesNetwork = accounts.first { $0.id == accountID }?.provider != .reminders
+    /// True when the account was read in full just now.
+    @discardableResult
+    private func sync(_ accountID: String) async -> Bool {
+        // Only network accounts say anything about being offline; reminders and EventKit sync without one.
+        let usesNetwork = accounts.first { $0.id == accountID }.map(Self.usesNetwork) ?? true
         do {
             let provider: any CalendarProvider
             do {
@@ -418,6 +477,8 @@ final class CalendarController {
             await writer.didSync(accountID, startedAt: started)
             problems[accountID] = nil
             if usesNetwork { lastTryWasOffline = false }
+            reload()
+            return true
         } catch CalendarSyncError.offline {
             lastTryWasOffline = true
         } catch {
@@ -427,6 +488,7 @@ final class CalendarController {
             Self.log.error("Sync of \(accountID, privacy: .private) failed: \(String(describing: error), privacy: .private)")
         }
         reload()
+        return false
     }
 
     // MARK: - Accounts
@@ -466,26 +528,56 @@ final class CalendarController {
         }
     }
 
-    /// Checks the Apple ID and app-specific password against iCloud, finds the account's
-    /// calendars, then imports them. Also reconnects a known account with a new password.
-    func addICloudAccount(appleID: String, password: String) async {
+    /// Asks for access to the device's calendars (the system prompt, the first time), then imports
+    /// the iCloud calendars the device is signed in to, and lets them take over iCloud accounts
+    /// connected with an app-specific password. Also how an iCloud account is connected again.
+    func addICloud() async {
         addingKind = .icloud
         addState = .signingIn
-        var login = CalDAVCredentials(username: appleID.trimmingCharacters(in: .whitespacesAndNewlines),
-                                      password: password.filter { !$0.isWhitespace })
-        do {
-            let (principal, home) = try await CalDAVClient(credentials: login).discover()
-            login.home = home
-            let accountID = "icloud:" + principal
-            try credentials.save(login, for: accountID)
-            try await importAccount(accountID, provider: .icloud, email: login.username)
-        } catch CalendarSyncError.needsReauth {
-            addState = .failed("Apple ID나 앱 전용 암호가 맞지 않아요. Apple ID 암호가 아니라 앱 전용 암호를 넣어 주세요.")
-        } catch let error as CalendarSyncError {
-            addState = .failed(error.message)
-        } catch {
-            addState = .failed("연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.")
+        guard await eventKit.requestAccess() else {
+            addState = .failed(CalendarSyncError.calendarAccessDenied.message)
+            return
         }
+        do {
+            try await importAccount(EventKitProvider.accountID, provider: .icloud, email: "iCloud")
+        } catch {
+            addState = .failed("iCloud 캘린더를 가져오지 못했어요. 다시 시도해 주세요.")
+            return
+        }
+        await replaceCalDAVICloud()
+    }
+
+    /// Once the iCloud calendars read through EventKit are in, the same calendars read over CalDAV
+    /// go, with their app-specific passwords. Their picked colours and the new event's calendar
+    /// stay, as both read the same calendars under the same keys (`CalendarKey`). Nothing is revoked
+    /// at Apple; the password just stops being used. An account kept here is tried again at the
+    /// next launch or 연결; meanwhile its calendars show twice.
+    private func replaceCalDAVICloud() async {
+        let context = ModelContext(container)
+        let models = (try? context.fetch(FetchDescriptor<CalendarAccount>())) ?? []
+        // With two or more, one is another Apple ID, and its default calendars ("캘린더") share keys with
+        // this one's: none is replaced, all keep working.
+        let old = EventKitProvider.calDAVAccounts(models).map(\.id)
+        guard old.count == 1, let id = old.first, EventKitProvider.isAuthorized, accounts.contains(where: { $0.id == EventKitProvider.accountID }) else { return }
+        // Only over a read just made, with calendars in it: an iPhone signed out of iCloud would otherwise lose them.
+        // Its reload also moves keys and styles first, so 연결 해제 below finds them shared and keeps them.
+        var fresh = false
+        await serially { [self] in fresh = await sync(EventKitProvider.accountID) }
+        guard fresh, let new = accounts.first(where: { $0.id == EventKitProvider.accountID }), new.calendarCount > 0 else { return }
+        // Changes still waiting for that account go out over CalDAV first.
+        if networkReachable { await sendUnsentWrites() }
+        let signedIn = Set(calendarKeys.filter { $0.key.hasPrefix(EventKitProvider.accountID + "|") }.values)
+        // Calendars this device's iCloud does not have are another Apple ID's: that account stays on CalDAV.
+        guard Set(calendarKeys.filter { $0.key.hasPrefix(id + "|") }.values).isSubset(of: signedIn) else { return }
+        // A change that could not go (offline, refused), or one saved during the waits above, is never
+        // dropped: the account stays until it is sent or discarded.
+        guard await !writer.pending.contains(where: { write in
+            guard write.accountID == id else { return false }
+            if case .sent = write.status { return false }
+            return true
+        }) else { return }
+        Self.log.info("Replacing CalDAV iCloud account \(id, privacy: .private) with EventKit")
+        await disconnect(id)
     }
 
     /// Asks for access to the Mac's reminders (the system prompt, the first time), then imports the lists.
@@ -547,10 +639,10 @@ final class CalendarController {
                 break
             }
             // With no network account left, an old timeout no longer says anything.
-            if !accounts.contains(where: { $0.id != accountID && $0.provider != .reminders }) { lastTryWasOffline = false }
+            if !accounts.contains(where: { $0.id != accountID && Self.usesNetwork($0) }) { lastTryWasOffline = false }
             problems[accountID] = nil
             try? await engineTask.value.removeAccount(id: accountID)
-            CalendarStyles.remove(account: accountID, in: defaults)
+            CalendarStyles.remove(account: accountID, keys: calendarKeys, in: defaults)
             reload()
         }
     }
@@ -650,14 +742,23 @@ final class CalendarController {
         unsentWrite(for: occurrence) != nil
     }
 
-    /// The calendar new events start in (설정 › 일반), or nil for the one saved to last.
+    /// The calendar new events start in (설정 › 일반), or nil for the one saved to last. Set to a
+    /// calendar id; kept as that calendar's key, so other devices and engines find the same calendar.
     var preferredNewEventSource: String? {
-        didSet { SyncedSettings.set(preferredNewEventSource.map(SettingValue.string), forKey: NewEventCalendar.preferredKey, in: defaults) }
+        didSet {
+            let key = preferredNewEventSource.map { calendarKeys[$0] ?? $0 }
+            SyncedSettings.set(key.map(SettingValue.string), forKey: NewEventCalendar.preferredKey, in: defaults)
+        }
     }
 
     /// The calendar picked in 설정 while it can still be written; nil reads 마지막으로 쓴 캘린더.
     var chosenNewEventSource: Source? {
-        preferredNewEventSource.flatMap { isWritable($0) ? sources[$0] : nil }
+        preferredSourceID.flatMap { isWritable($0) ? sources[$0] : nil }
+    }
+
+    /// The calendar id the kept choice (a key, or an id from before keys) means here.
+    private var preferredSourceID: String? {
+        NewEventCalendar.sourceID(for: preferredNewEventSource, keys: calendarKeys, writable: writableSources.flatMap { $0.1.map(\.id) })
     }
 
     /// Another device's settings arrived (`DeviceSync`): reminders, the new event's calendar and
@@ -673,7 +774,7 @@ final class CalendarController {
     /// The calendar a new event starts in: the one chosen in 설정 while it can still be written,
     /// otherwise the one saved to last, while that can.
     var defaultSourceForNewEvent: String? {
-        NewEventCalendar.pick(preferred: preferredNewEventSource, last: defaults.string(forKey: NewEventCalendar.lastKey),
+        NewEventCalendar.pick(preferred: preferredSourceID, last: defaults.string(forKey: NewEventCalendar.lastKey),
                               writable: writableSources.flatMap { $0.1.map(\.id) })
     }
 
@@ -732,7 +833,8 @@ final class CalendarController {
 
     /// Sends what waits and brings the accounts it reached back in, behind any sync running.
     func sendWaitingWrites() async {
-        guard networkReachable else { return }
+        // Not held back offline: an EventKit change is written on the device itself, and an
+        // offline network account holds only its own changes.
         let reached = await sendUnsentWrites()
         // Sent or refused shows now, not after the sync queued behind others.
         reload()
@@ -744,8 +846,10 @@ final class CalendarController {
 
     private func updateUnsentShown() {
         let now = Date.now
+        // Offline holds back only network accounts' changes; EventKit and reminders write on the device.
+        let onDevice = Set(accounts.filter { !Self.usesNetwork($0) }.map(\.id))
         showsUnsentWrites = unsentWrites.contains {
-            isOffline || $0.isFailed || now.timeIntervalSince($0.createdAt) >= Double(Self.unsentGrace.components.seconds)
+            (isOffline && !onDevice.contains($0.accountID)) || $0.isFailed || now.timeIntervalSince($0.createdAt) >= Double(Self.unsentGrace.components.seconds)
         }
         if !showsUnsentWrites { showsUnsentList = false }
     }
@@ -833,7 +937,7 @@ final class CalendarController {
     /// Kept in the shared defaults: the event cache and the calendar sync are not touched.
     func setStyle(_ sourceID: String, _ style: CalendarStyle) {
         guard let source = sources[sourceID], !source.isHoliday, source.style != style else { return }
-        CalendarStyles.set(style, for: sourceID, in: defaults)
+        CalendarStyles.set(style, for: sourceID, key: calendarKeys[sourceID], in: defaults)
         sources[sourceID] = source.restyled(style)
     }
 

@@ -15,6 +15,11 @@ import SimplifyKit
 /// own keychain service, attachments to a folder in tmp, and the calendars to an in-memory cache
 /// with no accounts; the real `Diary.store`, sync settings and accounts' tokens are never opened.
 /// The view settings (주 시작 요일 and the like) are still the shared ones: leave them be here.
+///
+/// 설정 › 계정 › 계정 추가 › iCloud works here too, to try the iCloud calendars read through
+/// EventKit: they land in that in-memory cache, their colours in this run's defaults, and no real
+/// account is replaced. They are the Mac's real calendars though: an event saved or deleted here
+/// changes the Calendar app and iCloud.
 @MainActor
 enum DriveCheck {
     static let slot = ProcessInfo.processInfo.environment["SIMPLIFY_DRIVE_CHECK"]

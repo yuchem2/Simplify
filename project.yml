@@ -51,6 +51,7 @@ targets:
         SimplifyAppGroup: $(APP_GROUP_ID)
         GoogleClientID: $(GOOGLE_CLIENT_ID)
         NSRemindersFullAccessUsageDescription: 마감일이 있는 미리알림을 달력에 보여 주려고 해요.
+        NSCalendarsFullAccessUsageDescription: iCloud 캘린더의 일정을 달력에 보여 주고, 여기서 고친 일정을 캘린더 앱에 저장하려고 해요.
         NSAppleEventsUsageDescription: Simplify에 쓴 메모를 메모 앱의 Simplify 폴더에도 같은 내용으로 써 두려고 해요.
         # simplify://day/yyyy-MM-dd opens that day; the widgets link to it.
         CFBundleURLTypes:
@@ -140,6 +141,7 @@ targets:
         SimplifyAppGroup: $(APP_GROUP_ID)
         # Its own OAuth client (type iOS, this bundle id); empty until one exists, and Google stays off.
         GoogleClientID: $(GOOGLE_IOS_CLIENT_ID)
+        NSCalendarsFullAccessUsageDescription: iCloud 캘린더의 일정을 달력에 보여 주고, 여기서 고친 일정을 캘린더 앱에 저장하려고 해요.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # simplify://day|calendar|memo|todo/yyyy-MM-dd (AppLink); the widgets link to them.

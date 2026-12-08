@@ -31,6 +31,8 @@ public enum CalendarSyncError: Error, Equatable, Sendable, Codable {
     case apiDisabled
     /// Access to the Mac's reminders was turned off in System Settings.
     case remindersAccessDenied
+    /// Access to the device's calendars (EventKit) was turned off in Settings.
+    case calendarAccessDenied
     case offline
     /// `reason` is the provider's machine-readable error reason, when it sent one.
     case http(status: Int, reason: String? = nil)
@@ -47,6 +49,12 @@ public enum CalendarSyncError: Error, Equatable, Sendable, Codable {
         case .missingCalendarPermission: "캘린더 권한이 허용되지 않았어요. 다시 연결하면서 캘린더 항목에 체크해 주세요."
         case .apiDisabled: "Google Cloud 프로젝트에서 Google Calendar API가 꺼져 있어요."
         case .remindersAccessDenied: "미리알림 접근이 꺼져 있어요. 시스템 설정 › 개인정보 보호 및 보안 › 미리알림에서 Simplify를 켜 주세요."
+        case .calendarAccessDenied:
+            #if os(macOS)
+            "캘린더 접근이 꺼져 있어요. 시스템 설정 › 개인정보 보호 및 보안 › 캘린더에서 Simplify의 전체 접근을 켜 주세요."
+            #else
+            "캘린더 접근이 꺼져 있어요. 설정 › 개인정보 보호 및 보안 › 캘린더에서 Simplify의 전체 접근을 켜 주세요."
+            #endif
         case .offline: "인터넷에 연결되어 있지 않아요."
         case .syncTokenExpired: "일정을 처음부터 다시 받는 중이에요."
         case .http(let status, let reason): "서버가 요청을 거절했어요 (\(status)\(reason.map { " · " + $0 } ?? ""))."
@@ -58,7 +66,7 @@ public enum CalendarSyncError: Error, Equatable, Sendable, Codable {
 
     /// Only connecting the account again fixes it; the account is marked and syncing it stops.
     public var needsReconnect: Bool {
-        self == .needsReauth || self == .missingCalendarPermission || self == .remindersAccessDenied
+        self == .needsReauth || self == .missingCalendarPermission || self == .remindersAccessDenied || self == .calendarAccessDenied
     }
 }
 

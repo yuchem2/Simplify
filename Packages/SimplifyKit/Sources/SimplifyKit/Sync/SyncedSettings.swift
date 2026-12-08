@@ -22,7 +22,8 @@ public struct SyncSetting: Codable, Hashable, Sendable {
 /// The settings every device shares (stage 9), and when each was last chosen on this device.
 ///
 /// They stay where they always lived, in the shared defaults; the times sit beside them under
-/// `syncSettingsChangedAt`. Calendar styles go one calendar at a time (`calendarStyles|<id>`).
+/// `syncSettingsChangedAt`. Calendar styles go one calendar at a time (`calendarStyles|<calendar key>`,
+/// or `|<calendar id>` from before keys; see `CalendarStyles`).
 /// Everything else in the defaults (the folder, the 메모 app copies, login, the screen) stays on
 /// this device.
 public enum SyncedSettings {
@@ -131,7 +132,7 @@ public enum SyncedSettings {
         }
     }
 
-    private static func stamps(in defaults: UserDefaults) -> [String: Double] {
+    static func stamps(in defaults: UserDefaults) -> [String: Double] {
         defaults.dictionary(forKey: stampsKey) as? [String: Double] ?? [:]
     }
 }

@@ -135,7 +135,8 @@ public struct GoogleCalendarAPI: Sendable {
             let (data, response): (Data, HTTPURLResponse)
             do {
                 (data, response) = try await http.send(request)
-            } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .timedOut].contains(error.code) {
+            } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .timedOut,
+                                                 .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code) {
                 throw CalendarSyncError.offline
             }
             switch response.statusCode {

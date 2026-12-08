@@ -16,16 +16,9 @@ struct SettingsModal: View {
     @State private var isAddMenuOpen = false
     /// The account kind whose connect page is open, before anything has started.
     @State private var intro: CalendarProviderKind?
-    @State private var appleID = ""
-    @State private var appPassword = ""
-    /// Reconnecting a known iCloud account: its Apple ID stays as it is.
-    @State private var reconnectingAppleID: String?
     @State private var confirming: CalendarController.Account?
     /// Accounts whose calendars are folded away on the calendars page.
     @State private var folded: Set<CalendarController.Account.ID> = []
-    @FocusState private var focusedField: FormFieldID?
-
-    enum FormFieldID { case appleID, password }
 
     /// `intro` opens straight on an account kind's connect page, `page` on another menu (the snapshot uses both).
     init(model: AppModel, calendars: CalendarController, intro: CalendarProviderKind? = nil, page: Page = .accounts) {
@@ -253,7 +246,7 @@ struct SettingsModal: View {
         .inkMenu(isPresented: $isCalendarMenuOpen) {
             [.item("마지막으로 쓴 캘린더", checked: chosen == nil) { calendars.preferredNewEventSource = nil }]
                 + calendars.writableSources.flatMap { account, sources in
-                    [InkMenuEntry.divider, .section("\(account.provider.label) · \(account.email)")]
+                    [InkMenuEntry.divider, .section(account.title)]
                         + sources.map { source in
                             .item(source.name, swatch: InkMenuSwatch(source.look.ink, shape: source.look.shape), checked: chosen?.id == source.id) {
                                 calendars.preferredNewEventSource = source.id
@@ -289,7 +282,7 @@ struct SettingsModal: View {
                 .fixedSize()
                 .inkMenu(isPresented: $isAddMenuOpen) {
                     [.item("Google") { intro = .google },
-                     .item("iCloud") { openICloudForm(appleID: nil) },
+                     .item("iCloud") { intro = .icloud },
                      .item("미리알림 (이 Mac)", isEnabled: !calendars.accounts.contains { $0.provider == .reminders }) { intro = .reminders }]
                 }
             }
@@ -412,7 +405,7 @@ struct SettingsModal: View {
             case .idle:
                 switch addingKind {
                 case .google: googleIntro
-                case .icloud: iCloudForm
+                case .icloud: iCloudIntro
                 case .reminders: remindersIntro
                 }
             case .signingIn:
@@ -421,8 +414,7 @@ struct SettingsModal: View {
                     ProgressView().controlSize(.small)
                     switch addingKind {
                     case .google: Text("Google 창에서 로그인해 주세요.")
-                    case .icloud: Text("iCloud에 연결하는 중이에요.")
-                    case .reminders: Text("허락을 묻는 창이 뜨면 \"허용\"을 눌러 주세요.")
+                    case .icloud, .reminders: Text("허락을 묻는 창이 뜨면 \"허용\"을 눌러 주세요.")
                     }
                 }
             case .importing(let email):
@@ -448,9 +440,10 @@ struct SettingsModal: View {
                 NoticeBar(message, title: "연결하지 못했어요", tone: .warning)
                 HStack {
                     Spacer()
-                    if addingKind == .reminders {
+                    if CalendarController.isAccessDenial(message) {
                         Button("시스템 설정 열기") {
-                            openURL(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders")!)
+                            let pane = addingKind == .icloud ? "Privacy_Calendars" : "Privacy_Reminders"
+                            openURL(URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!)
                         }
                         .buttonStyle(DrawnButtonStyle(.text))
                     }
@@ -480,44 +473,18 @@ struct SettingsModal: View {
         }
     }
 
-    @ViewBuilder private var iCloudForm: some View {
-        Text(reconnectingAppleID == nil ? "iCloud 계정 연결" : "iCloud 다시 연결").textStyle(.subheading)
-        Text("iCloud 캘린더 일정을 이 Mac으로 가져와요. Apple ID 암호 대신, 이 앱에만 쓰는 앱 전용 암호로 연결해요.")
-        VStack(alignment: .leading, spacing: Metrics.spaceXs) {
-            Text("앱 전용 암호 만들기").textStyle(.body).fontWeight(.semibold)
-            HStack(spacing: Metrics.spaceM) {
-                Text("1. account.apple.com에 로그인해요.")
-                Button("열기") { openURL(URL(string: "https://account.apple.com/account/manage")!) }
-                    .buttonStyle(DrawnButtonStyle(.text))
-            }
-            Text("2. 로그인 및 보안 › 앱 전용 암호에서 새 암호를 만들어요. 이름은 \"Simplify\"면 돼요.")
-            Text("3. 나온 암호를 아래에 붙여 넣어요.")
-            Text("이중 인증을 켠 계정에서만 앱 전용 암호를 만들 수 있어요.")
-                .textStyle(.small)
-                .foregroundStyle(.inkSoft)
-                .padding(.top, Metrics.spaceXxs)
-        }
-        FormField(label: "Apple ID", focused: focusedField == .appleID, isEnabled: reconnectingAppleID == nil) {
-            TextField("name@icloud.com", text: $appleID)
-                .textContentType(.username)
-                .focused($focusedField, equals: .appleID)
-        }
-        FormField(label: "앱 전용 암호", focused: focusedField == .password) {
-            SecureField("abcd-efgh-ijkl-mnop", text: $appPassword)
-                .textContentType(.password)
-                .focused($focusedField, equals: .password)
-                .onSubmit(connectICloud)
-        }
-        // Lands in the first empty field, so the password can be pasted and sent straight away.
-        .task { focusedField = appleID.isEmpty ? .appleID : .password }
+    @ViewBuilder private var iCloudIntro: some View {
+        Text("iCloud 캘린더 가져오기").textStyle(.subheading)
+        Text("캘린더 접근을 허용하면 이 기기에 로그인된 iCloud 캘린더가 보여요.")
         HStack {
-            Text("암호는 이 Mac의 키체인에만 저장해요.").textStyle(.small).foregroundStyle(.inkSoft)
             Spacer()
             Button("취소") { closeIntro() }.buttonStyle(DrawnButtonStyle())
-            Button("연결") { connectICloud() }
-                .buttonStyle(DrawnButtonStyle(.primary))
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canConnectICloud)
+            Button("허용") {
+                closeIntro()
+                Task { await calendars.addICloud() }
+            }
+            .buttonStyle(DrawnButtonStyle(.primary))
+            .keyboardShortcut(.defaultAction)
         }
     }
 
@@ -538,35 +505,16 @@ struct SettingsModal: View {
         }
     }
 
-    private var canConnectICloud: Bool {
-        // Apple IDs can be phone numbers too; a wrong one is caught by iCloud's answer.
-        !appleID.trimmingCharacters(in: .whitespaces).isEmpty && appPassword.filter { !$0.isWhitespace }.count >= 16
-    }
-
-    private func connectICloud() {
-        guard canConnectICloud else { return }
-        let id = appleID, password = appPassword
-        closeIntro()
-        Task { await calendars.addICloudAccount(appleID: id, password: password) }
-    }
-
-    private func openICloudForm(appleID known: String?) {
-        appleID = known ?? ""
-        appPassword = ""
-        reconnectingAppleID = known
-        intro = .icloud
-    }
-
-    /// Leaves the connect page; the password typed there is not kept.
     private func closeIntro() {
         intro = nil
-        appPassword = ""
     }
 
     private func reconnect(_ account: CalendarController.Account) {
         switch account.provider {
         case .google: Task { await calendars.addGoogleAccount(loginHint: account.email, authenticate: authenticate) }
-        case .icloud: openICloudForm(appleID: account.email)
+        // Another Apple ID over CalDAV cannot be connected again here: the dialog explains and offers 연결 해제.
+        case .icloud where CalendarController.isCalDAVICloud(account): confirming = account
+        case .icloud: Task { await calendars.addICloud() }
         case .reminders: Task { await calendars.addReminders() }
         }
     }
@@ -574,10 +522,7 @@ struct SettingsModal: View {
     private func retry() {
         switch addingKind {
         case .google: Task { await calendars.retryAdd(authenticate: authenticate) }
-        case .icloud:
-            // Back to the form with the Apple ID still filled in, to type the password again.
-            calendars.resetAddState()
-            intro = .icloud
+        case .icloud: Task { await calendars.addICloud() }
         case .reminders: Task { await calendars.addReminders() }
         }
     }
@@ -619,7 +564,10 @@ extension SettingsModal {
     private func disconnectMessage(_ account: CalendarController.Account) -> String {
         switch account.provider {
         case .google: "\(account.email)의 일정이 Simplify에서 사라지고, 이 Mac에 저장된 로그인 정보도 지워져요. Google 캘린더의 일정은 그대로 남아 있어요."
-        case .icloud: "\(account.email)의 일정이 Simplify에서 사라지고, 이 Mac에 저장된 앱 전용 암호도 지워져요. iCloud 캘린더의 일정은 그대로 남아 있어요."
+        case .icloud where CalendarController.isCalDAVICloud(account):
+            (account.status == .needsReauth ? CalendarController.calDAVReconnectNotice + " " : "")
+                + "iCloud 캘린더의 일정이 Simplify에서 사라지고, 이 Mac에 저장된 앱 암호도 지워져요. iCloud의 일정은 그대로 남아 있어요."
+        case .icloud: "iCloud 캘린더의 일정이 Simplify에서 사라져요. 캘린더 앱과 iCloud의 일정은 그대로 남아 있어요."
         case .reminders: "미리알림이 Simplify 달력에서 사라져요. 미리알림 앱의 항목은 그대로 남아 있어요."
         }
     }
@@ -629,7 +577,7 @@ extension CalendarProviderKind {
     var connectTitle: String {
         switch self {
         case .google: "Google 계정 연결"
-        case .icloud: "iCloud 계정 연결"
+        case .icloud: "iCloud 캘린더 가져오기"
         case .reminders: "미리알림 가져오기"
         }
     }
@@ -1050,24 +998,6 @@ private struct ProviderIcon: View {
         case .google: Text("G").textStyle(.item).fontWeight(.semibold)
         case .icloud: Image(systemName: "icloud").font(.system(size: 13, weight: .regular))
         case .reminders: Image(systemName: "checklist").font(.system(size: 13, weight: .regular))
-        }
-    }
-}
-
-/// A labelled text field in the one input look; a locked one reads as disabled.
-private struct FormField<Field: View>: View {
-    let label: String
-    var focused: Bool
-    var isEnabled = true
-    @ViewBuilder let field: Field
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Metrics.spaceS) {
-            Text(label).textStyle(.meta).foregroundStyle(.inkSoft)
-            // Disabled outside the drawn field, so the field reads it and draws itself locked.
-            field
-                .drawnField(.box, focused: focused)
-                .disabled(!isEnabled)
         }
     }
 }

@@ -99,7 +99,7 @@ Google·iCloud 캘린더의 일정을 보고 고치면서, 그날·그 주·그 
 ## 필요한 환경
 
 - macOS 26 이상
-- Google 캘린더를 쓰려면 Google 계정, iCloud 캘린더를 쓰려면 Apple 계정의 앱 전용 암호
+- Google 캘린더를 쓰려면 Google 계정, iCloud 캘린더를 쓰려면 이 기기에 로그인된 iCloud와 캘린더 접근 허용
 
 ## 앞으로
 

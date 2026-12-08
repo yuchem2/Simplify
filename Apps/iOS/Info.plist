@@ -33,6 +33,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>GoogleClientID</key>
 	<string>$(GOOGLE_IOS_CLIENT_ID)</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>iCloud 캘린더의 일정을 달력에 보여 주고, 여기서 고친 일정을 캘린더 앱에 저장하려고 해요.</string>
 	<key>SimplifyAppGroup</key>
 	<string>$(APP_GROUP_ID)</string>
 	<key>UILaunchScreen</key>
