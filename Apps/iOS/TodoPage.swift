@@ -38,6 +38,8 @@ struct TodoPage: View {
             .stepSwipe { model.step(by: $0, scope: .day) }
         }
         .coordinateSpace(.named(Self.space))
+        // A link that takes the page away keeps a name being typed.
+        .onDisappear { finishRenaming() }
         // A tap anywhere but the open field (buttons still work) puts the keyboard away; typed words stay.
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named(Self.space)).onEnded { tap in
             // finishRenaming too, in case the field never got the keyboard.
@@ -75,7 +77,7 @@ struct TodoPage: View {
         Period(containing: model.selectedDay, scope: scope, calendar: model.calendar)
     }
 
-    /// 오늘 / 12월 7일, 이번 주 · 12.6 – 12.12 / 12월 2주, 이번 달 · 12월 / 12월.
+    /// 오늘 / 12월 7일, 이번 주 · 12.6 – 12.12 / 12월 1주차, 이번 달 · 12월 / 12월.
     private func title(_ scope: PeriodScope) -> String {
         let name = DayFollow.title(model.selectedDay, scope: scope, calendar: model.calendar)
         guard period(scope).contains(model.today) else { return name.main }
@@ -206,6 +208,8 @@ struct TodoPage: View {
 
     private func startRenaming(_ entry: TodoEntry) {
         focus = nil
+        // The add line would claim the keyboard's frame while it stays open.
+        addingTo = nil
         editTitle = entry.title
         renaming = entry
         // After the menu has gone and the field is on screen.

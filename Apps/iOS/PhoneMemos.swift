@@ -965,12 +965,15 @@ final class PhoneMemos {
         if tooLarge { notice = MemoAttachments.limitMessage } else if failed { notice = "붙이지 못한 파일이 있어요." }
     }
 
-    /// 첨부 지우기 on the card at `location`: its letter goes, with its line when nothing else is on
-    /// it; the file is cleared away once no memo uses it.
-    func removeAttachment(at location: Int) {
+    /// 첨부 지우기 on `card`: its letter goes, with its line when nothing else is on it; the file is
+    /// cleared away once no memo uses it. Only that file: a memo read again meanwhile may hold
+    /// another one where the card was.
+    func removeAttachment(_ card: PickedCard) {
         beginChange()
         apply(unlocked: true) { text in
-            guard let found = MemoAttachments.attachments(in: text).first(where: { Self.utf16($0.range.lowerBound, in: text) == location }) else { return }
+            guard let found = MemoAttachments.attachments(in: text).first(where: {
+                $0.ref == card.ref && Self.utf16($0.range.lowerBound, in: text) == card.location
+            }) else { return }
             let gone = MemoAttachments.removal(of: found.range, in: text)
             let start = Self.utf16(gone.lowerBound, in: text)
             text.removeSubrange(gone)
@@ -988,7 +991,9 @@ final class PhoneMemos {
     /// memo or a card goes, at launch, and after another device's memos arrive.
     func sweepAttachments() {
         guard sweepsAttachments, isSaved else { return }
-        if !attachmentStore.sweep(referenced: attachmentsInUse().map { Set($0.keys) }, launch: launch).isEmpty { attachmentsRevision += 1 }
+        // The open memo's own files too, in case its last letters are not stored yet.
+        let open = MemoAttachments.attachments(in: text).map(\.ref.id)
+        if !attachmentStore.sweep(referenced: attachmentsInUse().map { Set($0.keys).union(open) }, launch: launch).isEmpty { attachmentsRevision += 1 }
     }
 
     /// After a sync pass: which ids are on their way, and which arrived or went.

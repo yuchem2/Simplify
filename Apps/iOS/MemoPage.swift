@@ -148,7 +148,7 @@ struct MemoPage: View {
         .confirmationDialog(memos.pickedCard?.ref.name ?? "", isPresented: Binding(get: { memos.pickedCard != nil }, set: { if !$0 { closeCard() } }),
                             titleVisibility: .visible, presenting: memos.pickedCard) { card in
             Button("열기") { open(card.ref, resumesWriting: true) }
-            Button("첨부 지우기", role: .destructive) { memos.removeAttachment(at: card.location) }
+            Button("첨부 지우기", role: .destructive) { memos.removeAttachment(card) }
             Button("취소", role: .cancel) {}
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, matching: .images)

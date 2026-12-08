@@ -88,6 +88,15 @@ struct MemoMathTests {
         var empty = AttributedString("위\n\n아래")
         #expect(MemoMath.insert("y", display: true, in: &empty, at: 2) == 7 && String(empty.characters) == "위\n$$ y\n아래")
         #expect(MemoMath.insert("  ", display: false, in: &empty, at: 0) == nil)
+        // Not into a `$$ ` line: a line of its own under it.
+        var display = AttributedString("$$ a\n끝")
+        #expect(MemoMath.insert("b", display: false, in: &display, at: 0) == 6 && String(display.characters) == "$$ a\nb\n끝")
+        // Against a formula, a space keeps the two apart.
+        var x = AttributedString("x")
+        x[MemoAttributes.Math.self] = true
+        var beside = AttributedString("보기 ") + x
+        #expect(MemoMath.insert("y", display: false, in: &beside, at: 4) == 6 && String(beside.characters) == "보기 x y")
+        #expect(MemoMath.formulas(in: beside).count == 2)
 
         // Changed: the letters take the new LaTeX in the formula's look; emptied, it goes.
         let stored = try #require(MemoMath.formulas(in: MemoNSText.make(text), paragraph: NSRange(location: 0, length: 12)).first)

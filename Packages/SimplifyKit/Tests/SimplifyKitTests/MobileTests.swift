@@ -123,6 +123,15 @@ struct MobileTests {
         #expect(judged { text in
             text.insert(AttributedString("\t"), at: text.characters.firstIndex(of: "\t")!)
         } == .refused)
+        // A letter typed just before a formula is the new one, not the formula's first letter.
+        var formula = MemoEditGate()
+        var xy = AttributedString("xy")
+        xy[MemoAttributes.Math.self] = true
+        let before = AttributedString("a ") + xy
+        formula.load(before)
+        var typed = before
+        typed.insert(AttributedString("x"), at: typed.characters.index(typed.startIndex, offsetBy: 2))
+        #expect(formula.edit(typed) != .refused)
         // A line break typed inside a `$$ ` formula line (its letters are plain, not formula-marked).
         var display = MemoEditGate()
         let line = AttributedString("$$ \\frac{a}{b}\n끝")

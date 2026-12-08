@@ -252,7 +252,6 @@ private struct DayCell: View {
         return (Array(rows.prefix(fits - 1)), left)
     }
 
-    /// `09:30` for a timed event; nothing for a reminder due on a day without a time.
     private var isWeekend: Bool {
         let weekday = model.calendar.component(.weekday, from: day)
         return weekday == 1 || weekday == 7

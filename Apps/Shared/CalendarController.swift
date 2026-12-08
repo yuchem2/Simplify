@@ -785,7 +785,7 @@ final class CalendarController {
     }
 
     /// Draws a calendar with `style`; an empty style follows the provider again. Other devices follow through the synced settings.
-    /// Kept in the shared defaults, so neither the cache nor a sync is touched.
+    /// Kept in the shared defaults: the event cache and the calendar sync are not touched.
     func setStyle(_ sourceID: String, _ style: CalendarStyle) {
         guard let source = sources[sourceID], !source.isHoliday, source.style != style else { return }
         CalendarStyles.set(style, for: sourceID, in: defaults)

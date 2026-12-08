@@ -146,9 +146,22 @@ public enum MemoMath {
         if !display {
             var values = typing
             values[MemoAttributes.Math.self] = true
+            let line = MemoLists.lineContent(of: string.lineRange(for: NSRange(location: caret, length: 0)), in: string)
+            // In a `$$ ` line or beside a file it would break them: a line of its own under it.
+            if let whole = Range(line, in: text), MemoLocks.isLockedLine(text[whole]) {
+                guard let place = Range(NSRange(location: NSMaxRange(line), length: 0), in: text) else { return nil }
+                text.replaceSubrange(place, with: AttributedString("\n") + AttributedString(latex, attributes: values))
+                return NSMaxRange(line) + 1 + (latex as NSString).length
+            }
+            // Against another formula they would read as one: a space between.
+            func isMath(_ at: Int) -> Bool {
+                guard at >= 0, at < string.length, let r = Range(NSRange(location: at, length: 1), in: text) else { return false }
+                return text[r].runs.contains { $0[MemoAttributes.Math.self] == true }
+            }
+            let before = isMath(caret - 1) ? " " : "", after = isMath(caret) ? " " : ""
             guard let at = Range(NSRange(location: caret, length: 0), in: text) else { return nil }
-            text.replaceSubrange(at, with: AttributedString(latex, attributes: values))
-            return caret + (latex as NSString).length
+            text.replaceSubrange(at, with: AttributedString(before) + AttributedString(latex, attributes: values) + AttributedString(after))
+            return caret + (before as NSString).length + (latex as NSString).length + (after as NSString).length
         }
         let line = MemoLists.lineContent(of: string.lineRange(for: NSRange(location: caret, length: 0)), in: string)
         let at = line.length == 0 ? line.location : NSMaxRange(line)

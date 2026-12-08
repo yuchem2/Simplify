@@ -59,8 +59,6 @@ final class PhoneModel {
     var period: Period { Period(containing: selectedDay, scope: scope, calendar: calendar) }
     var grid: MonthGrid { MonthGrid(month: month.start, calendar: calendar) }
     var shownWeek: Period { Period(containing: selectedDay, scope: .week, calendar: calendar) }
-    /// The period holds today: titles and the add line say 오늘 · 이번 주 · 이번 달.
-    var holdsToday: Bool { period.contains(today) }
 
     func select(_ day: Date) {
         selectedDay = calendar.startOfDay(for: day)
@@ -85,7 +83,10 @@ final class PhoneModel {
     func goToToday() { select(today) }
 
     func refreshToday(now: Date = .now) {
+        let old = today
         today = calendar.startOfDay(for: now)
+        // Left on today overnight, the page moves on with it.
+        if selectedDay == old, today != old { select(today) }
     }
 
     func isRedDay(_ day: Date) -> Bool { calendar.component(.weekday, from: day) == 1 }

@@ -118,7 +118,7 @@ struct CalendarPage: View {
     /// The editor for an event this phone can change; holidays and read-only calendars get their details.
     private func open(_ occurrence: EventOccurrence) {
         guard calendars.isWritable(occurrence.sourceID) else { detail = occurrence; return }
-        guard let event = calendars.event(id: occurrence.eventID) else { return }
+        guard let event = calendars.event(id: occurrence.eventID) else { detail = occurrence; return }
         editor = EditorItem(model: EventEditorModel(editing: occurrence, event: event, calendar: model.calendar))
     }
 
@@ -130,8 +130,8 @@ struct CalendarPage: View {
 
 // MARK: - Month grid
 
-/// Seven narrow columns, each day listing its event titles as the Mac's month does, in the 10 pt
-/// of the phone's 달력만 widget; weekend columns a step off the paper; today a 3 pt ink bar over
+/// Seven narrow columns, each day listing its event titles as the Mac's month does, sized to the
+/// cell (8–10 pt); weekend columns a step off the paper; today a 3 pt ink bar over
 /// its cell; the picked day ringed in ink.
 private struct MonthGridView: View {
     let model: PhoneModel
@@ -495,6 +495,7 @@ private struct WeekRow: View {
         .overlay { if day == model.selectedDay { Rectangle().strokeBorder(.ink, lineWidth: 2) } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.select(day) }
         .accessibilityActions {
             ForEach(slots, id: \.occurrence.id) { slot in
                 Button("\(slot.occurrence.title) 열기") { pick(slot.occurrence) }

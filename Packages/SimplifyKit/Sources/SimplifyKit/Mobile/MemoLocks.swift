@@ -7,7 +7,7 @@ import Foundation
 /// any is turned back, and what it would have broken is saved exactly as stored. The 수식 sheet,
 /// the 표 menu and 첨부 change them through `MemoSession.put` (docs/MOBILE_SCREENS.md, 메모).
 public enum MemoLocks {
-    /// The marks that lock a line.
+    /// The marks a 할 일 line cannot be made from (`MemoSession.isLocked`).
     static func isLocked(_ run: AttributedString.Runs.Run) -> Bool {
         run[MemoAttributes.Table.self] != nil || run[MemoAttributes.Attachment.self] != nil || run[MemoAttributes.Math.self] == true
     }
@@ -72,8 +72,13 @@ public enum MemoLocks {
     }
 
     /// The letters of `new` that are not in `old`: what is left between their common start and end.
+    /// A letter is compared with whether it is a formula's, so `x` typed before the formula `xy`
+    /// is the new one, not the formula's first letter.
     static func typedRange(old: AttributedString, new: AttributedString) -> Range<AttributedString.Index>? {
-        let a = Array(old.characters), b = Array(new.characters)
+        func letters(_ text: AttributedString) -> [Letter] {
+            text.runs.flatMap { run in text[run.range].characters.map { Letter(character: $0, isMath: run[MemoAttributes.Math.self] == true) } }
+        }
+        let a = letters(old), b = letters(new)
         var prefix = 0
         while prefix < a.count, prefix < b.count, a[prefix] == b[prefix] { prefix += 1 }
         var suffix = 0
@@ -81,6 +86,11 @@ public enum MemoLocks {
         guard b.count - suffix > prefix else { return nil }
         let start = new.characters.index(new.startIndex, offsetBy: prefix)
         return start..<new.characters.index(new.startIndex, offsetBy: b.count - suffix)
+    }
+
+    private struct Letter: Equatable {
+        let character: Character
+        let isMath: Bool
     }
 }
 

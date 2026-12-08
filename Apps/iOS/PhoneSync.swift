@@ -188,6 +188,10 @@ final class PhoneSync {
         pushTask = nil
         waitingPush = false
         let background = UIApplication.shared.beginBackgroundTask(withName: "device-sync")
+        // Files first, as `run` does, so the other devices never read a memo before its files.
+        if let referenced = memos.attachmentsInUse() {
+            _ = try? AttachmentSync.pass(store: memos.attachmentStore, syncFolder: engine.folder, referenced: referenced, uploadsOnly: true)
+        }
         try? engine.pushNow()
         if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
     }

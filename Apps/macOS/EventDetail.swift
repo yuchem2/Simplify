@@ -17,7 +17,7 @@ struct EventDetailView: View {
                 if source?.isHoliday != true {
                     // Its middle on the middle of the title's letters, as the 할 일 rows.
                     EventMark(occurrence: occurrence, source: source, size: 11)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + NSFont.systemFont(ofSize: 20).capHeight / 2 }
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + (NSFont(name: "GowunBatang-Bold", size: 20) ?? .systemFont(ofSize: 20)).capHeight / 2 }
                 }
                 Text(occurrence.title)
                     .textStyle(.subheading)
