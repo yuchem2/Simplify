@@ -92,6 +92,53 @@ public enum MemoAttachments {
         return loose
     }
 
+    /// Where attachments go in at `offset` (letters): each on a line of its own, out of a table
+    /// past its last row (a cell holds words only), with a line break after so the caret starts a
+    /// plain line under the last one. `piece` goes in at `at`; `caret` is where the caret goes then.
+    public static func insertion(of refs: [Ref], in text: AttributedString, at offset: Int) -> (at: Int, piece: AttributedString, caret: Int) {
+        let characters = text.characters
+        var at = min(max(0, offset), characters.count)
+        func tableID(atLineOf index: AttributedString.Index) -> String? {
+            var line = index
+            while line > characters.startIndex, !characters[characters.index(before: line)].isNewline { line = characters.index(before: line) }
+            guard line < characters.endIndex, !characters[line].isNewline else { return nil }
+            return text.runs[line][MemoAttributes.Table.self]
+        }
+        var index = characters.index(characters.startIndex, offsetBy: at)
+        if let table = tableID(atLineOf: index) {
+            while index < characters.endIndex {
+                while index < characters.endIndex, !characters[index].isNewline { index = characters.index(after: index) }
+                guard index < characters.endIndex else { break }
+                let next = characters.index(after: index)
+                guard tableID(atLineOf: next) == table, next < characters.endIndex, !characters[next].isNewline else { break }
+                index = next
+            }
+            at = characters.distance(from: characters.startIndex, to: index)
+        }
+        index = characters.index(characters.startIndex, offsetBy: at)
+        var piece = AttributedString()
+        if index > characters.startIndex, !characters[characters.index(before: index)].isNewline { piece += AttributedString("\n") }
+        for (number, ref) in refs.enumerated() {
+            if number > 0 { piece += AttributedString("\n") }
+            var mark = AttributeContainer()
+            mark[MemoAttributes.Attachment.self] = ref.value
+            piece += AttributedString(String(placeholder), attributes: mark)
+        }
+        // A line break after: one added, or the one already there.
+        let breakFollows = index < characters.endIndex && characters[index].isNewline
+        if !breakFollows { piece += AttributedString("\n") }
+        return (at, piece, at + piece.characters.count + (breakFollows ? 1 : 0))
+    }
+
+    /// What 첨부 지우기 takes away: the attachment's letter, with its line break when nothing else
+    /// is on its line.
+    public static func removal(of range: Range<AttributedString.Index>, in text: AttributedString) -> Range<AttributedString.Index> {
+        let characters = text.characters
+        let startsLine = range.lowerBound == characters.startIndex || characters[characters.index(before: range.lowerBound)].isNewline
+        guard startsLine, range.upperBound < characters.endIndex, characters[range.upperBound].isNewline else { return range }
+        return range.lowerBound..<characters.index(after: range.upperBound)
+    }
+
     /// What an attachment reads as outside the memo: in the 메모 app's copy and on the clipboard.
     public static func label(_ ref: Ref) -> String { "📎 \(ref.name)" }
 

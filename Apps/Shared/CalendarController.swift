@@ -52,6 +52,13 @@ final class CalendarController {
                    look: style.look(auto: autoPalette, isHoliday: isHoliday), autoPalette: autoPalette, style: style,
                    isVisible: isVisible, isReadOnly: isReadOnly, isHoliday: isHoliday, isReminderList: isReminderList)
         }
+
+        /// `파랑`, `자동 · 파랑` while the colour follows the provider, the shape after it once picked (`파랑 · 세모`).
+        var styleLabel: String {
+            var parts = style.hasColor ? [look.name] : ["자동", look.name]
+            if let shape = style.shape { parts.append(shape.name) }
+            return parts.joined(separator: " · ")
+        }
     }
 
     enum Status: Equatable {
@@ -563,6 +570,24 @@ final class CalendarController {
         writableSources.contains { $0.1.contains { $0.id == sourceID } }
     }
 
+    /// Why an event in a calendar that `isWritable` turns down cannot be changed here.
+    func readOnlyReason(_ sourceID: String) -> String {
+        let source = sources[sourceID]
+        if source?.isReminderList == true { return "미리알림 앱에서 고쳐 주세요" }
+        if source?.isHoliday == true { return "읽기 전용 캘린더예요" }
+        if let source, accounts.first(where: { $0.id == source.accountID })?.status == .needsReauth {
+            return "계정을 다시 연결하면 고칠 수 있어요"
+        }
+        return "보기만 할 수 있는 캘린더예요"
+    }
+
+    /// `09:30` before a timed title in a month cell; nil for a reminder with no time of day.
+    func cellTime(_ occurrence: EventOccurrence, calendar: Calendar) -> String? {
+        let start = occurrence.start
+        if sources[occurrence.sourceID]?.isReminderList == true, start == calendar.startOfDay(for: start) { return nil }
+        return DateText.shortClock(start, calendar: calendar)
+    }
+
     /// The stored event an occurrence on screen came from.
     func event(id: String) -> EventSnapshot? {
         snapshotsByID[id]
@@ -583,6 +608,11 @@ final class CalendarController {
     /// The calendar new events start in (설정 › 일반), or nil for the one saved to last.
     var preferredNewEventSource: String? {
         didSet { SyncedSettings.set(preferredNewEventSource.map(SettingValue.string), forKey: NewEventCalendar.preferredKey, in: defaults) }
+    }
+
+    /// The calendar picked in 설정 while it can still be written; nil reads 마지막으로 쓴 캘린더.
+    var chosenNewEventSource: Source? {
+        preferredNewEventSource.flatMap { isWritable($0) ? sources[$0] : nil }
     }
 
     /// Another device's settings arrived (`DeviceSync`): reminders, the new event's calendar and
@@ -754,7 +784,7 @@ final class CalendarController {
         }
     }
 
-    /// Draws a calendar with `style` on this Mac only; an empty style follows the provider again.
+    /// Draws a calendar with `style`; an empty style follows the provider again. Other devices follow through the synced settings.
     /// Kept in the shared defaults, so neither the cache nor a sync is touched.
     func setStyle(_ sourceID: String, _ style: CalendarStyle) {
         guard let source = sources[sourceID], !source.isHoliday, source.style != style else { return }
@@ -768,5 +798,16 @@ final class CalendarController {
         source.isVisible = visible
         try? context.save()
         reload()
+    }
+}
+
+extension CalendarProviderKind {
+    /// The tag beside an account: `Google`, `iCloud`, `이 Mac`.
+    var label: String {
+        switch self {
+        case .google: "Google"
+        case .icloud: "iCloud"
+        case .reminders: "이 Mac"
+        }
     }
 }

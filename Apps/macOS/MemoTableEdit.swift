@@ -7,13 +7,8 @@ import SimplifyKit
 // typing would, so each is one undo step, and every letter they add but a line break is marked as
 // a row of the table.
 
-/// What the 서식 menu, the Aa bar and the right-click menu do to tables.
-enum MemoTableAction {
-    case insert
-    case rowAbove, rowBelow, columnLeft, columnRight
-    case deleteRow, deleteColumn
-    case toText, deleteTable
-}
+/// What the 서식 menu, the Aa bar and the right-click menu do to tables (`MemoTableEditing`).
+typealias MemoTableAction = MemoTableEditing.Action
 
 extension MemoDraft {
     /// The caret's line, or the selection's first, is a table row.
@@ -138,28 +133,9 @@ enum MemoTableKeys {
 
     /// A menu item's change; false when it makes none (no table at the caret, or two columns left).
     static func perform(_ action: MemoTableAction, in textView: NSTextView) -> Bool {
-        guard textView.isEditable, let storage = textView.textStorage else { return false }
-        let string = storage.string
-        let caret = textView.selectedRange().location
-        if action == .insert {
-            guard MemoLineStyler.table(in: storage, at: caret) == nil else { return false }
-            apply(MemoTables.newTable(in: string, caret: caret), id: String(UUID().uuidString.prefix(8)).lowercased(), to: textView)
-            return true
-        }
-        guard let table = MemoLineStyler.table(in: storage, at: caret),
-              let here = MemoTables.cell(at: caret, rows: table.rows, in: string as NSString) else { return false }
-        let change: MemoLists.Change? = switch action {
-        case .insert, .toText: nil
-        case .rowAbove: MemoTables.insertRow(rows: table.rows, at: here.row, below: false, in: string)
-        case .rowBelow: MemoTables.insertRow(rows: table.rows, at: here.row, below: true, in: string)
-        case .columnLeft: MemoTables.insertColumn(rows: table.rows, at: here.column, right: false, caretRow: here.row, in: string)
-        case .columnRight: MemoTables.insertColumn(rows: table.rows, at: here.column, right: true, caretRow: here.row, in: string)
-        case .deleteRow: MemoTables.deleteRow(rows: table.rows, at: here.row, in: string)
-        case .deleteColumn: MemoTables.deleteColumn(rows: table.rows, at: here.column, caretRow: here.row, in: string)
-        case .deleteTable: MemoTables.deleteTable(rows: table.rows, in: string)
-        }
-        guard let change else { return false }
-        apply(change, id: table.id, to: textView)
+        guard textView.isEditable, let storage = textView.textStorage,
+              let made = MemoTableEditing.change(action, in: storage, caret: textView.selectedRange().location) else { return false }
+        apply(made.change, id: made.id, to: textView)
         return true
     }
 

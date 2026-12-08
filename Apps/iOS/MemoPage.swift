@@ -1,3 +1,5 @@
+import PhotosUI
+import QuickLook
 import SwiftUI
 import SimplifyKit
 
@@ -9,19 +11,42 @@ struct MemoPage: View {
     @Bindable var memos: PhoneMemos
     /// The editor is shown and has the keyboard (`MemoTextEditor`).
     @State private var writing = false
+    /// 찾기 is open under the memo; the editor stays shown while its field has the keyboard.
+    @State private var finding = false
+    @State private var replacing = false
+    /// 링크's address being asked for, over the letters it goes on.
+    @State private var linking: (range: NSRange, address: String?)?
+    @State private var linkText = ""
+    /// The tab menu's 이름 바꾸기 and 메모 지우기 being asked about.
+    @State private var renaming: PhoneMemos.Tab?
+    @State private var renameText = ""
+    @State private var deleting: PhoneMemos.Tab?
+    /// 첨부's pickers, and the file open in Quick Look (from a card while writing: writing goes on after).
+    @State private var pickingPhotos = false
+    @State private var pickingFiles = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var preview: URL?
+    @State private var resumesAfterPreview = false
+
+    /// The editor stays on screen while a field of its own (찾기, 링크) has the keyboard, and under
+    /// what it opened (the 수식 sheet, a card's choices, 첨부's pickers).
+    private var showsEditor: Bool {
+        writing || finding || linking != nil || memos.formulaDraft != nil || memos.pickedCard != nil || pickingPhotos || pickingFiles
+            || resumesAfterPreview
+    }
 
     var body: some View {
         let period = model.period
         VStack(spacing: 0) {
             PeriodHeader(model: model) {
-                if writing {
-                    Button("완료") { writing = false }.buttonStyle(DrawnButtonStyle(.plain))
+                if writing || finding {
+                    Button("완료") { finding = false; writing = false }.buttonStyle(DrawnButtonStyle(.plain))
                 } else {
                     ScopeSegment(model: model)
                 }
             }
             // Writing, sideways belongs to the letters: picking them, moving the caret.
-            .stepSwipe(isEnabled: !writing) { model.step(by: $0) }
+            .stepSwipe(isEnabled: !showsEditor) { model.step(by: $0) }
             tabs(period)
             Group {
                 if memos.isUnreadable {
@@ -29,16 +54,26 @@ struct MemoPage: View {
                         .font(.system(size: 15)).foregroundStyle(.inkSoft)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(Metrics.spaceXl)
-                } else if writing {
+                } else if showsEditor {
                     editor
                 } else {
-                    MemoReader(text: memos.text, placeholder: placeholder) { writing = true } toggleChip: { memos.toggleChip($0) } step: { model.step(by: $0) }
+                    MemoReader(text: memos.text, placeholder: placeholder) {
+                        // From reading, the caret goes after the last letter (the editor clamps it), not to the top.
+                        memos.selectedRange = NSRange(location: Int.max / 2, length: 0)
+                        writing = true
+                    } toggleChip: { memos.toggleChip($0) } step: { model.step(by: $0) }
+                        status: { memos.status($0) } open: { open($0, resumesWriting: false) }
                 }
             }
-            if writing {
-                // Over the keyboard: the page's foot rises with it (the tab bar is away while writing).
-                FormatBar(memos: memos)
+            if finding {
+                FindBar(memos: memos, replacing: $replacing) { closeFind() }
                     .padding(.horizontal, Metrics.spaceM).padding(.vertical, Metrics.spaceXs)
+                    .background(Color.raised)
+                    .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.line) }
+            } else if writing {
+                // Over the keyboard: the page's foot rises with it (the tab bar is away while writing).
+                FormatBar(memos: memos, find: openFind, link: askForLink, photos: { pickingPhotos = memos.canEdit }, files: { pickingFiles = memos.canEdit })
+                    .padding(.vertical, Metrics.spaceXs)
                     .background(Color.raised)
                     .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.line) }
             }
@@ -66,16 +101,17 @@ struct MemoPage: View {
                     .padding(.horizontal, Metrics.spaceL).padding(.bottom, Metrics.spaceS)
             }
         }
-        .onChange(of: writing) { _, on in
+        .onChange(of: showsEditor) { _, on in
             model.isEditingMemo = on
             if !on { memos.tidyChips(); memos.flush() }
         }
+        .onChange(of: finding) { _, on in memos.isFinding = on }
         // A link or the tab bar took the page away while writing: writing ends with it.
         .onChange(of: model.tab) { _, tab in
-            if tab != .memo { writing = false }
+            if tab != .memo { endEditing() }
         }
         .onChange(of: period, initial: true) { _, period in
-            writing = false
+            endEditing()
             memos.open(period, note: model.requestedNote)
             model.requestedNote = nil
         }
@@ -84,8 +120,51 @@ struct MemoPage: View {
             memos.open(period, note: note)
             model.requestedNote = nil
         }
+        .alert(linking?.address == nil ? "링크 넣기" : "링크 고치기", isPresented: Binding(get: { linking != nil }, set: { if !$0 { endLinking() } })) {
+            TextField("https://", text: $linkText)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("취소", role: .cancel) { endLinking() }
+            if let target = linking, target.address != nil {
+                Button("링크 지우기", role: .destructive) { memos.removeLink(on: target.range); endLinking() }
+            }
+            Button(linking?.address == nil ? "넣기" : "고치기") {
+                if let target = linking, !memos.putLink(linkText, on: target.range) { memos.notice = "http, https, mailto 주소만 넣을 수 있어요." }
+                endLinking()
+            }
+        }
+        .alert("이름 바꾸기", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("이름", text: $renameText)
+            Button("취소", role: .cancel) {}
+            Button("바꾸기") { if let tab = renaming, let id = tab.id { memos.rename(id, to: renameText, shown: tab.name) } }
+        }
+        .confirmationDialog(deleting.map { PhoneMemos.deleteQuestion($0.name) } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("지우기", role: .destructive) { if let id = deleting?.id { memos.delete(id) } }
+            Button("취소", role: .cancel) {}
+        }
+        .sheet(item: $memos.formulaDraft, onDismiss: { writing = true }) { draft in
+            FormulaSheet(draft: draft) { memos.putFormula($0) }
+        }
+        .confirmationDialog(memos.pickedCard?.ref.name ?? "", isPresented: Binding(get: { memos.pickedCard != nil }, set: { if !$0 { closeCard() } }),
+                            titleVisibility: .visible, presenting: memos.pickedCard) { card in
+            Button("열기") { open(card.ref, resumesWriting: true) }
+            Button("첨부 지우기", role: .destructive) { memos.removeAttachment(at: card.location) }
+            Button("취소", role: .cancel) {}
+        }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, matching: .images)
+        .onChange(of: photos) { _, items in attachPhotos(items) }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { memos.attach(files: urls) }
+        }
+        .onChange(of: pickingPhotos || pickingFiles) { _, picking in if !picking { writing = true } }
+        .quickLookPreview($preview)
+        .onChange(of: preview) { _, url in
+            guard url == nil, resumesAfterPreview else { return }
+            resumesAfterPreview = false
+            writing = true
+        }
         .onDisappear {
-            writing = false
+            endEditing()
             // Not left to the writing change: it may not run once the page is gone.
             memos.tidyChips()
             memos.flush()
@@ -107,6 +186,77 @@ struct MemoPage: View {
             }
         }
         #endif
+    }
+
+    /// Writing, 찾기 and a link's address all end: the page went, or moved on.
+    private func endEditing() {
+        finding = false
+        linking = nil
+        memos.formulaDraft = nil
+        memos.pickedCard = nil
+        resumesAfterPreview = false
+        writing = false
+    }
+
+    /// A card's file in Quick Look, when it is here; otherwise the memo says why.
+    private func open(_ ref: MemoAttachments.Ref, resumesWriting: Bool) {
+        guard let url = memos.file(ref) else { return }
+        resumesAfterPreview = resumesWriting
+        preview = url
+    }
+
+    /// The card's choices closed: writing goes on, or after Quick Look when it opened the file.
+    private func closeCard() {
+        memos.pickedCard = nil
+        if !resumesAfterPreview { writing = true }
+    }
+
+    /// 첨부 › 사진: the pictures' own data, named by their kind.
+    private func attachPhotos(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        photos = []
+        Task {
+            var pictures: [(data: Data, fileExtension: String)] = []
+            for item in items {
+                guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+                pictures.append((data, item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"))
+            }
+            memos.attach(pictures: pictures, failed: pictures.count < items.count)
+        }
+    }
+
+    /// 찾기 from the format bar: the picked words within one line are looked for, as the Mac's ⌘F.
+    private func openFind() {
+        let picked = memos.selectedRange
+        let letters = String(memos.text.characters) as NSString
+        if picked.length > 0, NSMaxRange(picked) <= letters.length {
+            let words = letters.substring(with: picked)
+            if !words.contains(where: \.isNewline) { memos.findQuery = words }
+        }
+        finding = true
+    }
+
+    /// Esc or 닫기: the place shown is picked, and writing goes on there.
+    private func closeFind() {
+        if let place = memos.foundPlace?.range { memos.pick(place) }
+        finding = false
+        writing = true
+    }
+
+    /// 링크: the address asked for over the picked letters, or the link the caret is in.
+    private func askForLink() {
+        guard let target = memos.linkTarget() else {
+            memos.notice = "링크는 한 줄, 한 칸 안의 글자에 넣을 수 있어요."
+            return
+        }
+        linkText = target.address ?? ""
+        linking = target
+    }
+
+    private func endLinking() {
+        guard linking != nil else { return }
+        linking = nil
+        writing = true
     }
 
     private var placeholder: String {
@@ -131,6 +281,7 @@ struct MemoPage: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(isOn ? .isSelected : [])
+                    .contextMenu { if let id = tab.id { menu(tab, id: id, in: period) } }
                 }
                 Button { memos.create() } label: {
                     Text("+ 새 메모").font(.system(size: 13)).foregroundStyle(.inkSoft)
@@ -144,6 +295,25 @@ struct MemoPage: View {
         .overlay(alignment: .bottom) { Rectangle().fill(.ink).frame(height: Metrics.line) }
     }
 
+    /// A tab's menu, as the Mac's: 이름 바꾸기, 앞으로·뒤로 옮기기, 메모 지우기 (asked first when
+    /// it has words).
+    @ViewBuilder private func menu(_ tab: PhoneMemos.Tab, id: UUID, in period: Period) -> some View {
+        let ids = memos.tabs(for: period).compactMap(\.id)
+        let index = ids.firstIndex(of: id) ?? 0
+        Button("이름 바꾸기") {
+            renameText = tab.name
+            renaming = tab
+        }
+        if ids.count > 1 {
+            Button("앞으로 옮기기") { memos.move(id, by: -1) }.disabled(index == 0 || !memos.canMove(id))
+            Button("뒤로 옮기기") { memos.move(id, by: 1) }.disabled(index == ids.count - 1 || !memos.canMove(id))
+        }
+        Divider()
+        Button("메모 지우기", role: .destructive) {
+            if memos.asksToDelete(id) { deleting = tab } else { memos.delete(id) }
+        }
+    }
+
     private var editor: some View {
         MemoTextEditor(memos: memos, isFocused: $writing)
     }
@@ -154,50 +324,240 @@ struct MemoPage: View {
     }
 }
 
-/// The bar over the keyboard: bold, italic, heading, list, ToDo chip, table, attachment.
+/// The bar over the keyboard, in the Mac's 서식 menu's order and words, scrolling sideways:
+/// letters (굵게 … 수식 … 형광펜), lines (머리말 · 목록 · 정렬 · 서식 지우기), what goes in (할 일 칩,
+/// 표, 첨부), then 찾기. A key is `key` (one change) or `menuKey` (a choice); a new one goes into its
+/// group, and the bar only grows sideways.
 private struct FormatBar: View {
     let memos: PhoneMemos
+    let find: () -> Void
+    let link: () -> Void
+    let photos: () -> Void
+    let files: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            key("B", label: "굵게", on: memos.isOn(MemoAttributes.Bold.self)) { memos.toggle(MemoAttributes.Bold.self) }
-                .fontWeight(.bold)
-            key("I", label: "기울임", on: memos.isOn(MemoAttributes.Italic.self)) { memos.toggle(MemoAttributes.Italic.self) }
-                .italic()
-            key("H", label: "머리말") { memos.toggleHeading() }
-            key("•", label: "글머리 목록") { memos.toggleList() }
-            key(image: "square", label: "할 일로 만들기") { memos.makeTodo() }
-            if memos.caretInTable {
-                // On the phone's keyboard there is no Tab: this is it, the next cell (a new row after the last).
-                key(image: "arrow.right.to.line", label: "다음 칸") { _ = memos.press(.tab) }
-            } else {
-                key(image: "tablecells", label: "표") { memos.notice = "새 표는 이 버전에서 Mac에서 넣어 주세요. 있는 표의 칸은 여기서 고칠 수 있어요." }
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                // Letters.
+                key("B", label: "굵게", on: memos.isOn(MemoAttributes.Bold.self)) { memos.toggle(MemoAttributes.Bold.self) }
+                    .fontWeight(.bold)
+                key("I", label: "기울임", on: memos.isOn(MemoAttributes.Italic.self)) { memos.toggle(MemoAttributes.Italic.self) }
+                    .italic()
+                key("U", label: "밑줄", on: memos.isOn(MemoAttributes.Underline.self)) { memos.toggle(MemoAttributes.Underline.self) }
+                    .underline()
+                key("S", label: "취소선", on: memos.isOn(MemoAttributes.Strike.self)) { memos.toggle(MemoAttributes.Strike.self) }
+                    .strikethrough()
+                key("{ }", label: "코드", on: memos.isCode) { memos.toggleCode() }
+                    .fontDesign(.monospaced)
+                key("fx", label: "수식") { memos.askForFormula() }
+                    .italic().fontDesign(.serif)
+                key(image: "link", label: "링크", action: link)
+                inkMenu
+                highlightMenu
+                rule
+                // Lines.
+                paragraphMenu
+                listMenu
+                alignMenu
+                key(image: "eraser", label: "서식 지우기") { memos.clearFormatting() }
+                rule
+                // What goes in.
+                key(image: "square", label: "할 일로 만들기") { memos.makeTodo() }
+                if memos.caretInTable {
+                    // On the phone's keyboard there is no Tab: this is it, the next cell (a new row after the last).
+                    key(image: "arrow.right.to.line", label: "다음 칸") { _ = memos.press(.tab) }
+                    tableMenu
+                } else {
+                    key(image: "tablecells", label: "표 넣기") { memos.table(.insert) }
+                }
+                menuKey(image: "paperclip", label: "첨부", on: false) {
+                    Button("사진", systemImage: "photo", action: photos)
+                    Button("파일", systemImage: "doc", action: files)
+                }
+                rule
+                key(image: "magnifyingglass", label: "찾기", action: find)
             }
-            key(image: "paperclip", label: "첨부") { memos.notice = "첨부는 이 버전에서 보기만 해요. Mac에서 넣어 주세요." }
+            .padding(.horizontal, Metrics.spaceS)
         }
-        .frame(maxWidth: .infinity)
+        .scrollIndicators(.hidden)
+    }
+
+    /// In a table: its rows, columns and the table itself, as the Mac's right-click menu.
+    private var tableMenu: some View {
+        menuKey(image: "tablecells", label: "표", on: false) {
+            Button("위에 행 넣기") { memos.table(.rowAbove) }
+            Button("아래에 행 넣기") { memos.table(.rowBelow) }
+            Button("왼쪽에 열 넣기") { memos.table(.columnLeft) }
+            Button("오른쪽에 열 넣기") { memos.table(.columnRight) }
+            Divider()
+            Button("행 지우기") { memos.table(.deleteRow) }
+            // Two columns are the least a table keeps.
+            Button("열 지우기") { memos.table(.deleteColumn) }.disabled(memos.tableColumns <= MemoTables.leastColumns)
+            Divider()
+            Button("표 지우기", role: .destructive) { memos.table(.deleteTable) }
+        }
+    }
+
+    /// 제목 · 머리말 · 부머리말 · 본문 (the Mac's ⌥⌘1–3, ⌥⌘0).
+    private var paragraphMenu: some View {
+        let now = memos.paragraph
+        return menuKey("H", label: "문단 모양", on: now != nil) {
+            choice("제목", on: now == .title) { memos.setParagraph(.title) }
+            choice("머리말", on: now == .heading) { memos.setParagraph(.heading) }
+            choice("부머리말", on: now == .sub) { memos.setParagraph(.sub) }
+            choice("본문", on: now == nil) { memos.setParagraph(nil) }
+        }
+    }
+
+    private var listMenu: some View {
+        let kind = memos.listKind
+        return menuKey(image: "list.bullet", label: "목록", on: kind != nil) {
+            choice("글머리 기호 목록", on: kind == .bullet) { memos.setList(.bullet) }
+            choice("대시 목록", on: kind == .dash) { memos.setList(.dash) }
+            choice("번호 목록", on: kind == .number) { memos.setList(.number) }
+            choice("인용문", on: false) { memos.setList(.quote) }
+            Divider()
+            Button("들여쓰기") { memos.indentLines(by: 1) }
+            Button("내어쓰기") { memos.indentLines(by: -1) }
+        }
+    }
+
+    private var alignMenu: some View {
+        let now = memos.align
+        return menuKey(image: now == .center ? "text.aligncenter" : now == .right ? "text.alignright" : "text.alignleft", label: "정렬", on: now != nil) {
+            choice("왼쪽 정렬", on: now == nil) { memos.setAlign(nil) }
+            choice("가운데 정렬", on: now == .center) { memos.setAlign(.center) }
+            choice("오른쪽 정렬", on: now == .right) { memos.setAlign(.right) }
+        }
+    }
+
+    /// 글자색: 기본 and the palette's nine (`c`).
+    private var inkMenu: some View {
+        let ink = memos.shared(MemoAttributes.Ink.self)
+        return menuKey("가", label: "글자색", on: false, color: ink?.ink) {
+            choice("기본", on: ink == nil) { memos.set(MemoAttributes.Ink.self, nil) }
+            ForEach(Palette.allCases, id: \.self) { palette in
+                choice(palette.name, on: ink == palette) { memos.set(MemoAttributes.Ink.self, palette) }
+            }
+        }
+    }
+
+    /// 형광펜: 없음 and the palette's nine (`h`).
+    private var highlightMenu: some View {
+        let highlight = memos.shared(MemoAttributes.Highlight.self)
+        return menuKey(image: "highlighter", label: "형광펜", on: false, ground: highlight?.tint) {
+            choice("형광펜 없음", on: highlight == nil) { memos.set(MemoAttributes.Highlight.self, nil) }
+            ForEach(Palette.allCases, id: \.self) { palette in
+                choice(palette.name, on: highlight == palette) { memos.set(MemoAttributes.Highlight.self, palette) }
+            }
+        }
+    }
+
+    private var rule: some View {
+        Rectangle().fill(.shade).frame(width: Metrics.line, height: 18).padding(.horizontal, Metrics.spaceXs)
+    }
+
+    private func choice(_ name: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if on { Label(name, systemImage: "checkmark") } else { Text(name) }
+        }
+    }
+
+    private func face(_ text: String, image: String?, on: Bool, color: Color? = nil, ground: Color? = nil) -> some View {
+        Group {
+            if let image { Image(systemName: image).font(.system(size: 15)) } else { Text(text).font(.system(size: 15, weight: .semibold)) }
+        }
+        .foregroundStyle(on ? Color.onInk : color ?? Color.ink)
+        .frame(width: 40, height: 34)
+        .background(on ? Color.ink : ground ?? Color.clear)
+        .contentShape(Rectangle())
     }
 
     private func key(_ text: String = "", image: String? = nil, label: String, on: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Group {
-                if let image { Image(systemName: image).font(.system(size: 15)) } else { Text(text).font(.system(size: 15, weight: .semibold)) }
+        Button(action: action) { face(text, image: image, on: on) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func menuKey<Items: View>(_ text: String = "", image: String? = nil, label: String, on: Bool, color: Color? = nil, ground: Color? = nil,
+                                      @ViewBuilder items: () -> Items) -> some View {
+        Menu { items() } label: { face(text, image: image, on: on, color: color, ground: ground) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
+}
+
+/// 찾기 over the keyboard: the words looked for, `3/7`, 이전 · 다음, the replace row (바꿀 글,
+/// 바꾸기, 모두 N) and 닫기, as the Mac's find box (`MemoFind`).
+private struct FindBar: View {
+    @Bindable var memos: PhoneMemos
+    @Binding var replacing: Bool
+    let close: () -> Void
+    private enum Field: Hashable { case find, replace }
+    @FocusState private var focused: Field?
+
+    var body: some View {
+        VStack(spacing: Metrics.spaceXs) {
+            HStack(spacing: Metrics.spaceXs) {
+                TextField("찾을 글", text: $memos.findQuery)
+                    .textFieldStyle(.plain)
+                    .focused($focused, equals: .find)
+                    .submitLabel(.next)
+                    .onSubmit { memos.stepFound(1); focused = .find }
+                    .drawnField(.box, focused: focused == .find)
+                    .accessibilityLabel("찾을 글")
+                Text(memos.findCount).font(.system(size: 12)).monospacedDigit().foregroundStyle(.inkSoft)
+                    .frame(minWidth: 36)
+                icon("chevron.up", "이전") { memos.stepFound(-1) }
+                icon("chevron.down", "다음") { memos.stepFound(1) }
+                if memos.canEdit {
+                    icon("arrow.left.arrow.right", replacing ? "바꾸기 닫기" : "바꾸기", on: replacing) {
+                        replacing.toggle()
+                        focused = replacing ? .replace : .find
+                    }
+                }
+                icon("xmark", "닫기", action: close)
             }
-            .foregroundStyle(on ? Color.onInk : Color.ink)
-            .frame(maxWidth: .infinity, minHeight: 34)
-            .background(on ? Color.ink : Color.clear)
-            .contentShape(Rectangle())
+            if replacing && memos.canEdit {
+                HStack(spacing: Metrics.spaceS) {
+                    TextField("바꿀 글", text: $memos.findReplacement)
+                        .textFieldStyle(.plain)
+                        .focused($focused, equals: .replace)
+                        .drawnField(.box, focused: focused == .replace)
+                        .accessibilityLabel("바꿀 글")
+                    Button("바꾸기") { memos.replaceFound() }
+                        .buttonStyle(DrawnButtonStyle(.plain))
+                        .disabled(memos.foundPlace == nil)
+                    Button("모두 \(memos.found.count)") { memos.replaceAllFound() }
+                        .buttonStyle(DrawnButtonStyle(.plain))
+                        .disabled(memos.found.isEmpty)
+                        .accessibilityLabel("모두 바꾸기, \(memos.found.count)곳")
+                }
+            }
+        }
+        .onAppear { focused = replacing && memos.canEdit ? .replace : .find }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("메모에서 찾기")
+    }
+
+    private func icon(_ image: String, _ label: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: image).font(.system(size: 15))
+                .foregroundStyle(on ? Color.onInk : Color.ink)
+                .frame(width: 34, height: 34)
+                .background(on ? Color.ink : Color.clear)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
 // MARK: - Reading
 
 /// A memo as the Mac draws it, read-only: lines in the memo's formatting, timeline lines with the
-/// time in its own column, table rows on a grid, attachments as cards, chips that tick.
+/// time in its own column, table rows on a grid, attachments as cards, chips that tick, links that open.
 struct MemoReader: View {
     let text: AttributedString
     let placeholder: String
@@ -205,6 +565,9 @@ struct MemoReader: View {
     let toggleChip: (MemoTodo) -> Void
     /// A sideways swipe: the period before or after.
     let step: (Int) -> Void
+    /// A card's line under its name, and opening its file.
+    let status: (MemoAttachments.Ref) -> String
+    let open: (MemoAttachments.Ref) -> Void
     /// The tables on screen, which scroll sideways themselves, by block.
     @State private var tables: [Int: CGRect] = [:]
     private nonisolated static let space = "memoReader"
@@ -222,14 +585,17 @@ struct MemoReader: View {
                         TableBlock(rows: rows)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { tables[index] = $0 }
                             .onDisappear { tables[index] = nil }
-                    case .attachment(let ref): AttachmentCard(ref: ref)
+                    case .attachment(let ref): AttachmentCard(ref: ref, status: status(ref)) { open(ref) }
                     }
                 }
             }
             .padding(.horizontal, Metrics.spaceXl)
             .padding(.vertical, Metrics.spaceM + 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Exactly the screen's width: a line that cannot wrap would otherwise widen the whole page.
+            .containerRelativeFrame(.horizontal, alignment: .leading)
         }
+        // Links in the memo's ink, with their underline, not the system's blue.
+        .tint(.ink)
         .coordinateSpace(.named(Self.space))
         .contentShape(Rectangle())
         .onTapGesture(perform: startWriting)
@@ -248,7 +614,7 @@ struct MemoReader: View {
                 Button { toggleChip(todo) } label: { CheckBox(isOn: todo.isDone, size: 15) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(todo.isDone ? "완료 취소" : "완료")
-                Text(MemoStyle.rendered(AttributedString(line.dropFirstBox())))
+                Text(Self.linked(AttributedString(line.dropFirstBox())))
                     .padding(.horizontal, Metrics.spaceS)
                     .background(Color.chip)
             }
@@ -259,12 +625,14 @@ struct MemoReader: View {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(String(words.dropFirst(6).prefix(length - 6))).font(.system(size: 12)).monospacedDigit().foregroundStyle(.inkSoft)
                     .frame(width: length > 11 ? 78 : 44, alignment: .leading)
-                Text(MemoStyle.rendered(AttributedString(line.dropFirst(length + 1))))
+                Text(Self.linked(AttributedString(line.dropFirst(length + 1))))
             }
             .frame(minHeight: TextStyle.memo.lineHeight)
         } else if let latex = MemoMath.displayLaTeX(words), let image = Self.formula(latex, display: true) {
-            // A `$$ ` line: its formula drawn, centred, as the Mac draws it.
-            Image(uiImage: image).frame(maxWidth: .infinity).padding(.vertical, Metrics.spaceXxs)
+            // A `$$ ` line: its formula drawn, centred, as the Mac draws it; one wider than the page
+            // shrinks to fit, or it would widen the whole page past the screen.
+            Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: image.size.width)
+                .frame(maxWidth: .infinity).padding(.vertical, Metrics.spaceXxs)
                 .accessibilityLabel("수식 \(latex)")
         } else {
             Self.drawn(AttributedString(line))
@@ -284,13 +652,13 @@ struct MemoReader: View {
             } else {
                 var letters = AttributedString(latex)
                 letters[MemoAttributes.Math.self] = true
-                result = result + Text(MemoStyle.rendered(letters))
+                result = result + Text(Self.linked(letters))
             }
             latex = ""
         }
         for run in line.runs {
             if run[MemoAttributes.Math.self] == true {
-                if !plain.characters.isEmpty { result = result + Text(MemoStyle.rendered(plain)); plain = AttributedString() }
+                if !plain.characters.isEmpty { result = result + Text(Self.linked(plain)); plain = AttributedString() }
                 latex += String(line[run.range].characters)
             } else {
                 flushFormula()
@@ -298,8 +666,19 @@ struct MemoReader: View {
             }
         }
         flushFormula()
-        if !plain.characters.isEmpty { result = result + Text(MemoStyle.rendered(plain)) }
+        if !plain.characters.isEmpty { result = result + Text(Self.linked(plain)) }
         return result
+    }
+
+    /// The memo's look, and a link that opens on a tap (SwiftUI's `openURL`: the browser, or Mail
+    /// for `mailto:`), only to an address a link may hold (`MemoLinks.stored`).
+    private static func linked(_ letters: AttributedString) -> AttributedString {
+        var letters = MemoStyle.rendered(letters)
+        for run in letters.runs {
+            guard let address = run[MemoAttributes.Link.self].flatMap(MemoLinks.stored), let url = URL(string: address) else { continue }
+            letters[run.range].link = url
+        }
+        return letters
     }
 
     private static func shape(_ latex: String) -> FormulaPicture.Shape? {
@@ -392,23 +771,105 @@ private struct TableBlock: View {
     }
 }
 
-/// An attached file by name; the file itself stays on the Mac in this version.
+/// An attached file by name, with its size or how it stands; a tap opens it (Quick Look).
 private struct AttachmentCard: View {
     let ref: MemoAttachments.Ref
+    let status: String
+    let open: () -> Void
 
     var body: some View {
-        HStack(spacing: Metrics.spaceL) {
-            Text(ref.fileExtension.uppercased().prefix(4)).font(.system(size: 11)).foregroundStyle(.inkSoft)
-                .frame(width: 28, height: 34)
-                .background(Color.raised)
-                .overlay(Rectangle().strokeBorder(.shade, lineWidth: Metrics.line))
-            Text(ref.name).font(.system(size: 13)).lineLimit(1)
-            Spacer(minLength: 0)
+        Button(action: open) {
+            HStack(spacing: Metrics.spaceL) {
+                Text(ref.fileExtension.uppercased().prefix(4)).font(.system(size: 11)).foregroundStyle(.inkSoft)
+                    .frame(width: 28, height: 34)
+                    .background(Color.raised)
+                    .overlay(Rectangle().strokeBorder(.shade, lineWidth: Metrics.line))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ref.name).font(.system(size: 13)).lineLimit(1)
+                    Text(status).font(.system(size: 11)).monospacedDigit().foregroundStyle(.inkSoft).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Metrics.spaceM + 2).padding(.vertical, Metrics.spaceM)
+            .overlay(Rectangle().strokeBorder(.shade, lineWidth: Metrics.line))
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, Metrics.spaceM + 2).padding(.vertical, Metrics.spaceM)
-        .overlay(Rectangle().strokeBorder(.shade, lineWidth: Metrics.line))
+        .buttonStyle(.plain)
         .padding(.top, Metrics.spaceS)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("첨부 \(ref.name)")
+        .accessibilityLabel("첨부 \(ref.name), \(status)")
+        .accessibilityHint("열기")
+    }
+}
+
+/// 수식 넣기·고치기: LaTeX typed, drawn under it as it will show (`FormulaPicture`) or why it
+/// cannot be, as the Mac's peek. A new one goes in the line's letters or on a `$$ ` line of its own.
+private struct FormulaSheet: View {
+    @State var draft: PhoneMemos.FormulaDraft
+    let put: (PhoneMemos.FormulaDraft) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    private var latex: String { MemoMath.oneLine(draft.latex) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.spaceL) {
+            HStack {
+                Button("취소") { dismiss() }.buttonStyle(DrawnButtonStyle(.plain))
+                Spacer()
+                Text(draft.editing == nil ? "수식 넣기" : "수식 고치기").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button(draft.editing == nil ? "넣기" : "고치기", action: done).buttonStyle(DrawnButtonStyle(.primary)).disabled(latex.isEmpty)
+            }
+            if draft.editing == nil {
+                SegmentedTabs([(false, "글 속에"), (true, "한 줄로")], selection: $draft.isDisplay).font(.system(size: 12))
+            }
+            TextField("LaTeX", text: $draft.latex, prompt: Text(verbatim: "\\frac{a}{b}"))
+                .textFieldStyle(.plain)
+                .font(.system(size: 15, design: .monospaced))
+                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable)
+                .submitLabel(.done).onSubmit { if !latex.isEmpty { done() } }
+                .focused($focused)
+                .drawnField(.box, focused: focused)
+                .accessibilityLabel("LaTeX")
+            picture.frame(maxWidth: .infinity, minHeight: 44)
+            if draft.editing != nil {
+                Button("수식 지우기") {
+                    draft.latex = ""
+                    done()
+                }
+                .buttonStyle(DrawnButtonStyle(.dangerText))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Metrics.spaceXl).padding(.top, Metrics.spaceL)
+        .foregroundStyle(.ink)
+        .tint(.ink)
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color.paper)
+        .presentationCornerRadius(0)
+        .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.lineSpine) }
+        .onAppear { focused = true }
+    }
+
+    private func done() {
+        put(draft)
+        dismiss()
+    }
+
+    /// The formula as it will be drawn, why it cannot be, or a hint while it is empty.
+    @ViewBuilder private var picture: some View {
+        let size: CGFloat = draft.isDisplay ? 19 : 16
+        if latex.isEmpty {
+            Text("LaTeX로 수식을 써요").font(.system(size: 12)).foregroundStyle(.inkSoft)
+        } else if case .failure(let unreadable) = FormulaPicture.shape(latex, size: size, display: draft.isDisplay) {
+            VStack(spacing: Metrics.spaceXxs) {
+                Text("수식을 읽을 수 없어요").font(.system(size: 12))
+                Text(unreadable.reason).font(.system(size: 12)).foregroundStyle(.inkSoft)
+            }
+        } else if let image = FormulaPicture.image(latex, size: size, display: draft.isDisplay, color: UIColor(Color.ink)) {
+            Image(uiImage: image).accessibilityLabel("수식 \(latex)")
+        }
     }
 }

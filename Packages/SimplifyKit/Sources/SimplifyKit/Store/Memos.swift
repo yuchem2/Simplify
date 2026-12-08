@@ -207,6 +207,14 @@ public enum Memos {
         return true
     }
 
+    /// 앞으로 옮기기 (-1) and 뒤로 옮기기 (1): one place over among its period's memos (`move(_:to:)`).
+    @discardableResult
+    public static func move(_ id: UUID, by step: Int, in context: ModelContext, now: Date = .now) throws -> Bool {
+        guard let note = try note(id: id, in: context), let period = period(of: note),
+              let index = try notes(for: period, in: context).firstIndex(where: { $0.id == id }) else { return false }
+        return try move(id, to: step < 0 ? index - 1 : index + 2, in: context, now: now)
+    }
+
     /// Deletes the memo, leaving a tombstone so another device's copy goes too.
     public static func delete(_ id: UUID, in context: ModelContext, now: Date = .now) throws {
         guard let note = try note(id: id, in: context) else { return }
@@ -221,6 +229,18 @@ public enum Memos {
         guard let note = try note(id: id, in: context), isDisposable(note) else { return false }
         try delete(id, in: context, now: now)
         return true
+    }
+
+    /// Every attachment the stored memos use, by id; nil when a memo cannot be read (it may use
+    /// any) or the store cannot be read.
+    public static func attachmentsInUse(in context: ModelContext) -> [String: MemoAttachments.Ref]? {
+        guard let notes = try? context.fetch(FetchDescriptor<DiaryNote>()) else { return nil }
+        var found: [String: MemoAttachments.Ref] = [:]
+        for note in notes {
+            guard let text = MemoText.decodeIfReadable(note.body) else { return nil }
+            for item in MemoAttachments.attachments(in: text) { found[item.ref.id] = item.ref }
+        }
+        return found
     }
 
     /// The keys of every period with a memo worth marking, for the marks on the month and week: a

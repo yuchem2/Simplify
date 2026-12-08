@@ -198,4 +198,28 @@ enum TodoNames {
         case .month: return "\(c.month!)월"
         }
     }
+
+    struct PassTarget: Identifiable {
+        var name: String
+        var period: Period
+        var id: String { period.key }
+    }
+
+    /// 넘기기's quick choices, in groups: the next period of each size, then this row's own week
+    /// and month. The period the row is in is left out.
+    static func passTargets(from period: Period) -> [[PassTarget]] {
+        let week = Period(containing: period.start, scope: .week, calendar: period.calendar)
+        let month = Period(containing: period.start, scope: .month, calendar: period.calendar)
+        switch period.scope {
+        case .day:
+            return [[PassTarget(name: "내일", period: period.advanced(by: 1)), PassTarget(name: "다음 주", period: week.advanced(by: 1)),
+                     PassTarget(name: "다음 달", period: month.advanced(by: 1))],
+                    [PassTarget(name: "이번 주로", period: week), PassTarget(name: "이번 달로", period: month)]]
+        case .week:
+            return [[PassTarget(name: "다음 주", period: period.advanced(by: 1)), PassTarget(name: "다음 달", period: month.advanced(by: 1))],
+                    [PassTarget(name: "이번 달로", period: month)]]
+        case .month:
+            return [[PassTarget(name: "다음 달", period: period.advanced(by: 1))]]
+        }
+    }
 }

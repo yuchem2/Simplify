@@ -13,6 +13,8 @@ struct SettingsPage: View {
     @Environment(\.webAuthenticationSession) private var webAuth
     @State private var pickingFolder = false
     @State private var addingICloud = false
+    /// The Apple ID of an iCloud account being connected again; it stays as it is in the sheet.
+    @State private var reconnectingAppleID: String?
     @State private var shownAccount: CalendarController.Account?
 
     var body: some View {
@@ -28,7 +30,15 @@ struct SettingsPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     group("캘린더 계정")
                     ForEach(calendars.accounts.filter { $0.provider != .reminders }) { account in
-                        Button { shownAccount = account } label: { accountRow(account) }.buttonStyle(.plain)
+                        HStack(spacing: Metrics.spaceM) {
+                            Button { shownAccount = account } label: { accountRow(account) }.buttonStyle(.plain)
+                            if account.status == .needsReauth {
+                                Button("다시 연결") { reconnect(account) }
+                                    .buttonStyle(DrawnButtonStyle(.primary))
+                                    .disabled(account.provider == .google && !calendars.canUseGoogle || calendars.addState == .signingIn)
+                            }
+                        }
+                        .settingsRow()
                     }
                     addRows
                     group("메모·할 일 동기화")
@@ -38,6 +48,8 @@ struct SettingsPage: View {
                         SegmentedTabs([(1, "일"), (2, "월")], selection: $model.weekStart).font(.system(size: 13))
                     }
                     settingRow("색 대신 무늬도 보기") { InkToggle(isOn: $model.showsPatterns, label: "색 대신 무늬도 보기") }
+                    group("새 일정")
+                    settingRow("기본 캘린더") { newEventCalendarMenu }
                 }
                 .padding(.bottom, Metrics.spaceXxxl)
             }
@@ -45,7 +57,7 @@ struct SettingsPage: View {
         .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { sync.use(url) }
         }
-        .sheet(isPresented: $addingICloud) { ICloudSheet(calendars: calendars) }
+        .sheet(isPresented: $addingICloud) { ICloudSheet(calendars: calendars, knownAppleID: reconnectingAppleID) }
         .sheet(item: $shownAccount) { account in AccountSheet(account: account, calendars: calendars) }
         #if DEBUG && targetEnvironment(simulator)
         .task { if PhoneSample.shot == "icloud" { addingICloud = true } }
@@ -64,9 +76,55 @@ struct SettingsPage: View {
                 Text(accountDetail(account)).font(.system(size: 12)).foregroundStyle(.inkSoft)
             }
             Spacer()
-            Text("›").font(.system(size: 13)).foregroundStyle(.inkSoft)
+            if account.status != .needsReauth { Text("›").font(.system(size: 13)).foregroundStyle(.inkSoft) }
         }
-        .settingsRow()
+        .contentShape(Rectangle())
+    }
+
+    /// As the Mac's 다시 연결: Google signs in again to the same account, iCloud asks for a new
+    /// app-specific password under the same Apple ID.
+    private func reconnect(_ account: CalendarController.Account) {
+        switch account.provider {
+        case .google:
+            Task {
+                await calendars.addGoogleAccount(loginHint: account.email) { url, scheme in
+                    try await webAuth.authenticate(using: url, callbackURLScheme: scheme, preferredBrowserSession: .shared)
+                }
+            }
+        case .icloud:
+            reconnectingAppleID = account.email
+            addingICloud = true
+        case .reminders: break
+        }
+    }
+
+    /// 마지막으로 쓴 캘린더, or one of the calendars a new event can go to (the Mac's 설정 › 일반 › 새 일정).
+    private var newEventCalendarMenu: some View {
+        let chosen = calendars.chosenNewEventSource
+        let shown = chosen ?? calendars.defaultSourceForNewEvent.flatMap { calendars.sources[$0] }
+        return Menu {
+            Button { calendars.preferredNewEventSource = nil } label: {
+                if chosen == nil { Label("마지막으로 쓴 캘린더", systemImage: "checkmark") } else { Text("마지막으로 쓴 캘린더") }
+            }
+            ForEach(calendars.writableSources, id: \.0.id) { account, sources in
+                Section("\(account.provider.label) · \(account.email)") {
+                    ForEach(sources) { source in
+                        Button { calendars.preferredNewEventSource = source.id } label: {
+                            if chosen?.id == source.id { Label(source.name, systemImage: "checkmark") } else { Text(source.name) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: Metrics.spaceS) {
+                if let shown { Mark(shown.look.ink, size: 10, outlined: false, shape: shown.look.shape) }
+                Text(chosen?.name ?? "마지막으로 쓴 캘린더").font(.system(size: 15)).lineLimit(1)
+                Text("›").font(.system(size: 13)).foregroundStyle(.inkSoft)
+            }
+            .foregroundStyle(.ink)
+        }
+        .disabled(calendars.writableSources.isEmpty)
+        .accessibilityLabel("기본 캘린더")
     }
 
     private func accountDetail(_ account: CalendarController.Account) -> String {
@@ -99,7 +157,7 @@ struct SettingsPage: View {
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(.shadeSoft).frame(height: Metrics.line) }
-        Button { addingICloud = true } label: {
+        Button { reconnectingAppleID = nil; addingICloud = true } label: {
             Text("+ iCloud 계정 추가").font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading).settingsRow()
         }
         .buttonStyle(.plain)
@@ -215,12 +273,14 @@ private extension View {
 }
 
 
-/// An account's calendars, each shown or hidden, and 연결 끊기.
+/// An account's calendars, each shown or hidden and drawn in its own colour and shape, and 연결 끊기.
 private struct AccountSheet: View {
     let account: CalendarController.Account
     let calendars: CalendarController
     @Environment(\.dismiss) private var dismiss
     @State private var confirming = false
+    /// The calendar whose colours and shapes are open under it.
+    @State private var styling: String?
 
     var body: some View {
         let sources = calendars.sourcesByAccount.first { $0.0.id == account.id }?.1 ?? []
@@ -236,12 +296,29 @@ private struct AccountSheet: View {
                 VStack(spacing: 0) {
                     ForEach(sources) { source in
                         HStack(spacing: Metrics.spaceM + 2) {
-                            Mark(source.look.ink, size: 10, outlined: false, shape: source.look.shape)
-                            Text(source.name).font(.system(size: 15))
-                            Spacer()
+                            // A holiday calendar stays red words; its look is not the person's to pick.
+                            Button { withAnimation(.easeOut(duration: Metrics.motionQuick)) { styling = styling == source.id ? nil : source.id } } label: {
+                                HStack(spacing: Metrics.spaceM + 2) {
+                                    Mark(source.look.ink, size: 10, outlined: false, shape: source.look.shape)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(source.name).font(.system(size: 15))
+                                        if !source.isHoliday { Text(source.styleLabel).font(.system(size: 12)).foregroundStyle(.inkSoft) }
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(source.isHoliday)
+                            .accessibilityLabel("\(source.name) 색과 모양")
+                            .accessibilityValue(source.styleLabel)
                             InkToggle(isOn: Binding(get: { source.isVisible }, set: { calendars.setVisible(source.id, $0) }), label: "\(source.name) 보이기")
                         }
                         .settingsRow()
+                        if styling == source.id {
+                            StylePicker(sourceID: source.id, provider: account.provider, calendars: calendars)
+                                .overlay(alignment: .bottom) { Rectangle().fill(.shadeSoft).frame(height: Metrics.line) }
+                        }
                     }
                     Button("연결 끊기") { confirming = true }
                         .buttonStyle(DrawnButtonStyle(.dangerText))
@@ -262,20 +339,122 @@ private struct AccountSheet: View {
     }
 }
 
-/// Apple ID and an app-specific password, checked against iCloud.
+/// A calendar's colour (자동, the nine palette colours, or any from the colour picker) and the
+/// shape its marks take with patterns on, as the Mac's `StylePop`. Kept as a synced setting
+/// (`CalendarStyles`), so the Mac draws it the same.
+private struct StylePicker: View {
+    let sourceID: String
+    let provider: CalendarProviderKind
+    let calendars: CalendarController
+    @Environment(\.showsPalettePatterns) private var showsPatterns
+    private static let swatch: CGFloat = 28
+
+    var body: some View {
+        if let source = calendars.sources[sourceID] {
+            VStack(alignment: .leading, spacing: Metrics.spaceM) {
+                Text("개인 색").font(.system(size: 12, weight: .semibold))
+                grid([nil] + Palette.allCases.map(Optional.some)) { palette in
+                    swatch(palette.map(\.name) ?? "자동 색", chosen: source.style.hex == nil && source.style.palette == palette) {
+                        if let palette { Rectangle().fill(palette.ink) } else { auto }
+                    } pick: {
+                        set(source) { $0.palette = palette; $0.hex = nil }
+                    }
+                }
+                ColorPicker(selection: Binding(get: { source.look.ink }, set: { color in set(source) { $0.hex = Self.hex(color) } }),
+                            supportsOpacity: false) {
+                    Text(source.style.hex == nil ? "다른 색" : "직접 고른 색 · 바꾸기").font(.system(size: 13))
+                }
+                Text("자동은 \(provider.label) 색(\(source.autoPalette.name))에 가장 가까운 색이에요.")
+                    .font(.system(size: 12)).foregroundStyle(.inkSoft)
+                if !source.isReminderList {
+                    Text("모양").font(.system(size: 12, weight: .semibold)).padding(.top, Metrics.spaceXs)
+                    grid([nil] + MarkShape.allCases.map(Optional.some)) { shape in
+                        swatch(shape?.name ?? "자동 모양", chosen: source.style.shape == shape) {
+                            if let shape {
+                                Rectangle().strokeBorder(.shade, lineWidth: Metrics.line)
+                                // In the calendar's own colour, as its marks will show.
+                                Mark(source.look.ink, size: 14, outlined: false, shape: shape).environment(\.showsPalettePatterns, true)
+                            } else { auto }
+                        } pick: {
+                            set(source) { $0.shape = shape }
+                        }
+                    }
+                    Text(showsPatterns ? "자동은 색에 맞는 모양이에요." : "보기 › 색 대신 무늬도 보기를 켜면 달력에 보여요.")
+                        .font(.system(size: 12)).foregroundStyle(.inkSoft)
+                }
+            }
+            .padding(.horizontal, Metrics.spaceXl)
+            .padding(.vertical, Metrics.spaceM)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.raised)
+        }
+    }
+
+    private var auto: some View {
+        ZStack {
+            Rectangle().strokeBorder(Color.inkSoft, style: StrokeStyle(lineWidth: Metrics.line, dash: [2, 2]))
+            Text("자동").font(.system(size: 10, weight: .semibold)).foregroundStyle(.inkSoft)
+        }
+    }
+
+    private func grid<Item: Hashable, Cell: View>(_ items: [Item], @ViewBuilder cell: @escaping (Item) -> Cell) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.swatch), spacing: Metrics.spaceL), count: 5), alignment: .leading, spacing: Metrics.spaceM) {
+            ForEach(items, id: \.self, content: cell)
+        }
+        // Room for the chosen one's ring, which stands outside its swatch.
+        .padding(Metrics.spaceXs)
+    }
+
+    private func swatch(_ name: String, chosen: Bool, @ViewBuilder face: () -> some View, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            ZStack { face() }
+                .frame(width: Self.swatch, height: Self.swatch)
+                // The one in use stands in an ink square, as on the Mac.
+                .overlay { if chosen { Rectangle().strokeBorder(.ink, lineWidth: 2).padding(-4) } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private func set(_ source: CalendarController.Source, _ change: (inout CalendarStyle) -> Void) {
+        var style = source.style
+        change(&style)
+        calendars.setStyle(source.id, style)
+    }
+
+    /// `#rrggbb` in sRGB, as the Mac's colour wheel sends.
+    private static func hex(_ color: Color) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        func byte(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
+    }
+}
+
+/// Apple ID and an app-specific password, checked against iCloud. Connecting a known account
+/// again (`knownAppleID`) keeps its Apple ID and asks only for a new password, as on the Mac.
 private struct ICloudSheet: View {
     let calendars: CalendarController
+    let knownAppleID: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @State private var appleID = ""
+    @State private var appleID: String
     @State private var password = ""
+
+    init(calendars: CalendarController, knownAppleID: String?) {
+        self.calendars = calendars
+        self.knownAppleID = knownAppleID
+        _appleID = State(initialValue: knownAppleID ?? "")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.spaceL) {
             HStack {
                 Button("취소") { dismiss() }.buttonStyle(DrawnButtonStyle(.plain))
                 Spacer()
-                Text("iCloud 계정 추가").font(.system(size: 15, weight: .semibold))
+                Text(knownAppleID == nil ? "iCloud 계정 추가" : "iCloud 다시 연결").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 Button("연결") {
                     Task {
@@ -305,6 +484,8 @@ private struct ICloudSheet: View {
                     }
                     TextField("name@icloud.com", text: $appleID).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never)
                         .padding(Metrics.spaceM).overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))
+                        .disabled(knownAppleID != nil)
+                        .foregroundStyle(knownAppleID == nil ? Color.ink : Color.inkSoft)
                         .accessibilityLabel("Apple ID")
                     SecureField("abcd-efgh-ijkl-mnop", text: $password)
                         .padding(Metrics.spaceM).overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))

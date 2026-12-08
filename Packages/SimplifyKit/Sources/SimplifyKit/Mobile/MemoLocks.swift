@@ -1,27 +1,29 @@
 import Foundation
 
-/// What the phone's memo editor does not change: a line holding a formula (formula letters or a
-/// `$$ ` line) or an attached file is locked whole, letters and formatting; a table's cells take
-/// typing as on the Mac, but its rows and columns stay as they are unless a table key changes
-/// them (`MemoTableEditing`). An edit that would break either is turned back, and what it would
-/// have broken is saved exactly as stored (docs/MOBILE_SCREENS.md, 메모).
+/// What typing in the phone's memo editor does not change: a formula's letters, a `$$ ` formula
+/// line and a line holding an attached file stay as they are, letters and formatting (letters may
+/// be typed beside a formula); a table's cells take typing as on the Mac, but its rows and columns
+/// stay as they are unless a table key changes them (`MemoTableEditing`). An edit that would break
+/// any is turned back, and what it would have broken is saved exactly as stored. The 수식 sheet,
+/// the 표 menu and 첨부 change them through `MemoSession.put` (docs/MOBILE_SCREENS.md, 메모).
 public enum MemoLocks {
     /// The marks that lock a line.
     static func isLocked(_ run: AttributedString.Runs.Run) -> Bool {
         run[MemoAttributes.Table.self] != nil || run[MemoAttributes.Attachment.self] != nil || run[MemoAttributes.Math.self] == true
     }
 
-    /// A line locked whole: a formula's letters, a `$$ ` formula line, or an attached file.
+    /// A line locked whole: a `$$ ` formula line, or an attached file.
     static func isLockedLine(_ line: AttributedSubstring) -> Bool {
-        if line.runs.contains(where: { $0[MemoAttributes.Attachment.self] != nil || $0[MemoAttributes.Math.self] == true }) { return true }
+        if line.runs.contains(where: { $0[MemoAttributes.Attachment.self] != nil }) { return true }
         // A `$$ ` line in a code block is code, not a formula (`MemoMath.formulas`).
         guard let first = line.runs.first, first[MemoAttributes.Code.self] != true else { return false }
         return MemoMath.displayLaTeX(String(line.characters)) != nil
     }
 
-    /// What must not change, line by line: a locked line as the store would write it
-    /// (`MemoText.encode`), so a change to any of its letters or memo formatting shows; a table row
-    /// as its table and its number of cells, so its cells' words may change but not its shape.
+    /// What must not change, line by line: each formula's letters and a locked line as the store
+    /// would write them (`MemoText.encode`), so a change to any of their letters or memo formatting
+    /// shows; a table row as its table and its number of cells, so its cells' words may change but
+    /// not its shape.
     static func lockedLines(_ text: AttributedString) -> [Data?] {
         var lines: [Data?] = []
         // A table's rows stay one under another: a line put between two rows of one table splits it.
@@ -32,6 +34,9 @@ public enum MemoLocks {
             while end < text.endIndex, !text.characters[end].isNewline { end = text.characters.index(after: end) }
             let line = text[start..<end]
             start = end < text.endIndex ? text.characters.index(after: end) : end
+            for (math, range) in line.runs[MemoAttributes.Math.self] where math == true {
+                lines.append(MemoText.encode(AttributedString(line[range])))
+            }
             if !isLockedLine(line), let table = line.runs.lazy.compactMap({ $0[MemoAttributes.Table.self] }).first {
                 let cells = String(line.characters).components(separatedBy: MemoTables.separator).count
                 lines.append(Data("table \(table) \(cells)".utf8))

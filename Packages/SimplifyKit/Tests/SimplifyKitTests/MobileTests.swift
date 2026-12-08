@@ -49,7 +49,7 @@ struct MobileTests {
 
     @Test func headersNameTheDayWeekAndMonth() {
         #expect(DayFollow.title(day(12, 7), scope: .day, calendar: cal) == ("12월 7일", "월"))
-        #expect(DayFollow.title(day(12, 9), scope: .week, calendar: cal) == ("12월 2주", "12.6 – 12.12"))
+        #expect(DayFollow.title(day(12, 9), scope: .week, calendar: cal) == ("12월 1주차", "12.6 – 12.12"))
         #expect(DayFollow.title(day(12, 7), scope: .month, calendar: cal) == ("12월", "2026"))
     }
 
@@ -158,6 +158,22 @@ struct MobileTests {
         #expect(judged { text in
             text.insert(AttributedString("표 위에 한 줄\n"), at: text.runs.first { $0[MemoAttributes.Table.self] != nil }!.range.lowerBound)
         } != .refused)
+    }
+
+    /// Letters typed beside a formula are kept; typing into it is refused (the 수식 sheet changes it).
+    @Test func typingBesideAFormulaIsKeptAndIntoItRefused() {
+        var formula = AttributedString("E=mc^2")
+        formula[MemoAttributes.Math.self] = true
+        let line = AttributedString("식 ") + formula + AttributedString(" 끝")
+        var gate = MemoEditGate()
+        gate.load(line)
+        var beside = line
+        beside.append(AttributedString(" 더"))
+        #expect(gate.edit(beside) != .refused)
+        var into = gate.accepted
+        let math = into.runs.first { $0[MemoAttributes.Math.self] == true }!.range
+        into.insert(AttributedString("x"), at: into.characters.index(after: math.lowerBound))
+        #expect(gate.edit(into) == .refused)
     }
 
     @Test func lettersTypedAfterATableOrFileLoseTheirMarks() {

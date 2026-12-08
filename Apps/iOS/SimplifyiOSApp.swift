@@ -33,7 +33,7 @@ struct SimplifyiOSApp: App {
         // Screenshots: example events, memos and ToDos in the simulator's own containers.
         if PhoneSample.isOn { PhoneSample.seed(diary: container, cache: cache, calendar: model.calendar) }
         #endif
-        let memos = PhoneMemos(container: container, isSaved: isSaved)
+        let memos = PhoneMemos(container: container, isSaved: isSaved, sweepsAttachments: isSaved && !sample)
         let calendars = CalendarController(container: cache, calendar: model.calendar)
         _model = State(initialValue: model)
         _memos = State(initialValue: memos)

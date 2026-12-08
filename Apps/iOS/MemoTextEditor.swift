@@ -27,6 +27,11 @@ struct MemoTextEditor: UIViewRepresentable {
         view.keyboardDismissMode = .interactive
         view.alwaysBounceVertical = true
         view.delegate = context.coordinator
+        // A drawn formula or a file's card: the tap places the caret as usual, and asks about it too.
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
         context.coordinator.attach(view)
         #if DEBUG && targetEnvironment(simulator)
         context.coordinator.typeForCheck()
@@ -44,6 +49,9 @@ struct MemoTextEditor: UIViewRepresentable {
         coordinator.memos = memos
         view.isEditable = memos.canEdit
         coordinator.show(version: memos.editorVersion)
+        coordinator.paintFound()
+        coordinator.redrawCards(memos.attachmentsRevision)
+        coordinator.pick(memos.selectionRequest)
         view.wantsFocus = isFocused
         if isFocused, !view.isFirstResponder, view.window != nil {
             DispatchQueue.main.async { view.becomeFirstResponder() }
@@ -54,7 +62,7 @@ struct MemoTextEditor: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UITextViewDelegate, NSTextContentStorageDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, NSTextContentStorageDelegate, UIGestureRecognizerDelegate {
         var memos: PhoneMemos
         var onFocus: ((Bool) -> Void)?
         private weak var textView: MemoUITextView?
@@ -206,6 +214,50 @@ struct MemoTextEditor: UIViewRepresentable {
             textView.setNeedsLayout()
         }
 
+        private var picked = 0
+
+        /// The memo asked for its selection to be picked (`PhoneMemos.pick`); not mid-syllable.
+        func pick(_ request: Int) {
+            guard let textView, request != picked, !isComposing else { return }
+            picked = request
+            let length = textView.textStorage.length, wanted = memos.selectedRange
+            let location = min(wanted.location, length)
+            textView.selectedRange = NSRange(location: location, length: min(wanted.length, length - location))
+            textView.scrollRangeToVisible(textView.selectedRange)
+        }
+
+        /// What was last drawn for 찾기: the places, the shown one, and the letters' version.
+        private var painted: (places: [NSRange], current: NSRange?, version: Int) = ([], nil, -1)
+
+        /// 찾기's places drawn over the letters as TextKit 2 rendering attributes, so the memo's own
+        /// letters never change: each on a grey ground, the shown one underlined in ink and scrolled
+        /// to. Not while a syllable is being composed (the letters on screen are not the memo's).
+        func paintFound() {
+            guard let textView, !isComposing, let manager = textView.textLayoutManager, let content = manager.textContentManager else { return }
+            let places = memos.isFinding ? memos.found : []
+            let current = memos.isFinding ? memos.foundPlace?.range : nil
+            guard places != painted.places || current != painted.current || shown != painted.version else { return }
+            let moved = current != painted.current
+            painted = (places, current, shown)
+            manager.removeRenderingAttribute(.backgroundColor, for: manager.documentRange)
+            manager.removeRenderingAttribute(.underlineStyle, for: manager.documentRange)
+            manager.removeRenderingAttribute(.underlineColor, for: manager.documentRange)
+            let length = textView.textStorage.length
+            func range(_ place: NSRange) -> NSTextRange? {
+                guard NSMaxRange(place) <= length, let start = content.location(content.documentRange.location, offsetBy: place.location),
+                      let end = content.location(start, offsetBy: place.length) else { return nil }
+                return NSTextRange(location: start, end: end)
+            }
+            for place in places {
+                if let found = range(place) { manager.addRenderingAttribute(.backgroundColor, value: UIColor(Color.shade), for: found) }
+            }
+            if let current, let found = range(current) {
+                manager.addRenderingAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, for: found)
+                manager.addRenderingAttribute(.underlineColor, value: UIColor(Color.ink), for: found)
+                if moved { textView.scrollRangeToVisible(current) }
+            }
+        }
+
         /// A syllable still being composed is committed and given to the memo now, as an edit of the
         /// version the text view shows, before the app changes what is open.
         func commitComposing() {
@@ -213,6 +265,51 @@ struct MemoTextEditor: UIViewRepresentable {
             textView.unmarkText()
             memos.editorTyped(MemoNSText.read(textView.textStorage), selection: textView.selectedRange, basedOn: shown)
         }
+
+        private var cardsDrawn = 0
+
+        /// A file arrived, went, or started or stopped waiting: the cards are drawn again.
+        func redrawCards(_ revision: Int) {
+            guard revision != cardsDrawn, !isComposing else { return }
+            cardsDrawn = revision
+            restyle()
+        }
+
+        /// A tap on a drawn formula or a file's card: the 수식 sheet, or the card's choices.
+        @objc func tapped(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let textView, !isComposing,
+                  let manager = textView.textLayoutManager, let content = manager.textContentManager else { return }
+            let inset = textView.textContainerInset, at = gesture.location(in: textView)
+            let point = CGPoint(x: at.x - inset.left, y: at.y - inset.top)
+            guard let fragment = manager.textLayoutFragment(for: point) else { return }
+            let storage = textView.textStorage
+            let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+            guard start <= storage.length else { return }
+            let paragraph = (storage.string as NSString).paragraphRange(for: NSRange(location: start, length: 0))
+            // Where the letters are drawn: a formula's hidden letters take no room, its picture does.
+            func hit(_ range: NSRange) -> Bool {
+                guard let from = content.location(content.documentRange.location, offsetBy: range.location),
+                      let to = content.location(from, offsetBy: range.length), let letters = NSTextRange(location: from, end: to) else { return false }
+                var frame = CGRect.null
+                manager.enumerateTextSegments(in: letters, type: .standard, options: []) { _, segment, _, _ in
+                    frame = frame.union(segment)
+                    return true
+                }
+                return frame.insetBy(dx: -4, dy: -4).contains(point)
+            }
+            if let formula = MemoMath.formulas(in: storage, paragraph: paragraph).first(where: { hit($0.letters) }) {
+                memos.editFormula(formula)
+                return
+            }
+            storage.enumerateAttribute(NSAttributedString.Key(MemoAttributes.Attachment.name), in: paragraph) { value, part, stop in
+                guard part.length == 1, let ref = (value as? String).flatMap(MemoAttachments.Ref.init(value:)), hit(part) else { return }
+                memos.pickedCard = PhoneMemos.PickedCard(ref: ref, location: part.location)
+                stop.pointee = true
+            }
+        }
+
+        nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
         /// Dark or light: formulas and cards are drawn again in the new colours.
         private func restyle() {
@@ -610,29 +707,39 @@ struct MemoTextEditor: UIViewRepresentable {
             guard shown.length == range.length else { return shown }
             let traits = textView?.traitCollection ?? .current
             for (part, ref) in cards where part.length == 1 {
-                let attachment = NSTextAttachment(image: Self.card(ref, width: width, traits: traits))
+                let attachment = NSTextAttachment(image: Self.card(ref, state: memos.state(ref), status: memos.status(ref), width: width, traits: traits))
                 attachment.bounds = CGRect(x: 0, y: -6, width: width, height: 44)
                 shown.addAttribute(.attachment, value: attachment, range: NSRange(location: part.location - range.location, length: 1))
             }
             return shown
         }
 
-        private static func card(_ ref: MemoAttachments.Ref, width: CGFloat, traits: UITraitCollection) -> UIImage {
+        /// The card as the Mac's: dashed while the file is on its way, `?` when it is nowhere.
+        private static func card(_ ref: MemoAttachments.Ref, state: PhoneMemos.AttachmentState, status: String, width: CGFloat,
+                                 traits: UITraitCollection) -> UIImage {
             let size = CGSize(width: width, height: 44)
+            let waiting = state == .waiting, missing = state == .missing
             return UIGraphicsImageRenderer(size: size).image { _ in
                 let shade = UIColor(Color.shade).resolvedColor(with: traits), raised = UIColor(Color.raised).resolvedColor(with: traits)
+                let ink = UIColor(Color.ink).resolvedColor(with: traits), soft = UIColor(Color.inkSoft).resolvedColor(with: traits)
                 shade.setStroke()
-                UIBezierPath(rect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)).stroke()
+                let edge = UIBezierPath(rect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5))
+                if waiting { edge.setLineDash([4, 3], count: 2, phase: 0) }
+                edge.stroke()
                 let badge = CGRect(x: 10, y: 5, width: 28, height: 34)
                 raised.setFill()
                 UIRectFill(badge)
                 UIBezierPath(rect: badge.insetBy(dx: 0.5, dy: 0.5)).stroke()
-                let kind = String(ref.fileExtension.uppercased().prefix(4)) as NSString
-                let small = [NSAttributedString.Key.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor(Color.inkSoft).resolvedColor(with: traits)]
+                let kind = (missing ? "?" : String(ref.fileExtension.uppercased().prefix(4))) as NSString
+                let small = [NSAttributedString.Key.font: UIFont.systemFont(ofSize: 11), .foregroundColor: soft]
                 let kindSize = kind.size(withAttributes: small)
                 kind.draw(at: CGPoint(x: badge.midX - kindSize.width / 2, y: badge.midY - kindSize.height / 2), withAttributes: small)
-                (ref.name as NSString).draw(in: CGRect(x: 48, y: 13, width: width - 56, height: 18),
-                                            withAttributes: [.font: UIFont.systemFont(ofSize: 13), .foregroundColor: UIColor(Color.ink).resolvedColor(with: traits)])
+                let line = NSMutableParagraphStyle()
+                line.lineBreakMode = .byTruncatingTail
+                (ref.name as NSString).draw(in: CGRect(x: 48, y: 5, width: width - 56, height: 18),
+                                            withAttributes: [.font: UIFont.systemFont(ofSize: 13), .foregroundColor: waiting ? soft : ink, .paragraphStyle: line])
+                (status as NSString).draw(in: CGRect(x: 48, y: 24, width: width - 56, height: 15),
+                                          withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: soft, .paragraphStyle: line])
             }
         }
 

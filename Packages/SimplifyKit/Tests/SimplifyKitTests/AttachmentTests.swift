@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import SimplifyKit
 
@@ -150,6 +151,48 @@ struct AttachmentTests {
         // A memo that cannot be read keeps everything.
         let kept = try store.add(data: Data("x".utf8), name: "붙여넣은 이미지.png")
         #expect(store.sweep(referenced: nil, launch: "C", now: now).isEmpty && store.exists(kept))
+    }
+
+    /// The phone puts attachments in as the Mac does (`MemoAttachments.insertion`): on lines of
+    /// their own, under a table, the caret on a plain line after; 첨부 지우기 takes its line too.
+    @Test func attachmentsGoInOnLinesOfTheirOwnAndOutWithThem() {
+        let ref = MemoAttachments.Ref(id: id, name: "a.pdf"), second = MemoAttachments.Ref(id: other, name: "b.png")
+        var text = AttributedString("메모")
+        let made = MemoAttachments.insertion(of: [ref, second], in: text, at: 2)
+        text.insert(made.piece, at: text.endIndex)
+        #expect(made.at == 2 && made.caret == 7 && String(text.characters) == "메모\n\u{FFFC}\n\u{FFFC}\n")
+        #expect(MemoAttachments.attachments(in: text).map(\.ref) == [ref, second])
+        // In a table: under its last row.
+        var row = AttributeContainer()
+        row[MemoAttributes.Table.self] = "t1"
+        let table = AttributedString("가\t나", attributes: row) + AttributedString("\n") + AttributedString("다\t라", attributes: row) + AttributedString("\n끝")
+        let under = MemoAttachments.insertion(of: [ref], in: table, at: 1)
+        #expect(under.at == 7 && String(under.piece.characters) == "\n\u{FFFC}" && under.caret == 10)
+        // 첨부 지우기: alone on its line, the line goes with it.
+        text.removeSubrange(MemoAttachments.removal(of: MemoAttachments.attachments(in: text)[0].range, in: text))
+        #expect(String(text.characters) == "메모\n\u{FFFC}\n")
+    }
+
+    /// 메모 지우기: the memo's attachment is no longer in use (`Memos.attachmentsInUse`), so the
+    /// sweep clears it after its wait, as on the Mac; one another memo uses stays.
+    @Test func aDeletedMemosAttachmentIsSweptAway() throws {
+        let container = try SimplifyStore.makeContainer(inMemory: true)
+        let context = ModelContext(container)
+        let root = FileManager.default.temporaryDirectory.appending(path: "attach-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AttachmentStore(root: root)
+        let gone = try store.add(data: Data("x".utf8), name: "a.pdf"), kept = try store.add(data: Data("y".utf8), name: "b.pdf")
+        let period = Period(containing: Date(timeIntervalSinceReferenceDate: 800_000_000), scope: .day, calendar: Calendar(identifier: .gregorian))
+        let note = try #require(try Memos.saveFirst(AttributedString("첨부\n") + attachment(gone.value), for: period, in: context))
+        let second = try Memos.create(in: period, in: context)
+        _ = try Memos.save(attachment(kept.value), note: second.id, in: context)
+        #expect(Memos.attachmentsInUse(in: context).map { Set($0.keys) } == [gone.id, kept.id])
+        try Memos.delete(note.id, in: context)
+        let inUse = Memos.attachmentsInUse(in: context).map { Set($0.keys) }
+        #expect(inUse == [kept.id])
+        #expect(store.sweep(referenced: inUse, launch: "A").isEmpty)
+        #expect(store.sweep(referenced: inUse, launch: "B") == [gone.id])
+        #expect(!store.exists(gone) && store.exists(kept))
     }
 
     // MARK: Between devices

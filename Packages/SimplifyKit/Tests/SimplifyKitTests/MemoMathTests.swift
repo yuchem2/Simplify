@@ -71,6 +71,43 @@ struct MemoMathTests {
         #expect(MemoMath.plainText(styled("수식 없음")) == "수식 없음")
     }
 
+    /// The phone's 수식 sheet: formulas put in and changed as the Mac stores them.
+    @Test func theFormulaSheetPutsInAndChangesFormulas() throws {
+        var text = AttributedString("넓이는 \n끝")
+        var bold = AttributeContainer()
+        bold[MemoAttributes.Bold.self] = true
+        let caret = MemoMath.insert(" \\pi r^2 \n", display: false, in: &text, at: 4, typing: bold)
+        #expect(String(text.characters) == "넓이는 \\pi r^2\n끝" && caret == 11)
+        let inline = try #require(MemoMath.formulas(in: text).first)
+        #expect(inline.latex == "\\pi r^2" && !inline.isDisplay)
+        #expect(text[inline.range].runs.allSatisfy { $0[MemoAttributes.Math.self] == true && $0[MemoAttributes.Bold.self] == true })
+        // A formula line: under a line with words, with a plain line after it for the caret.
+        var lines = AttributedString("위")
+        #expect(MemoMath.insert("x", display: true, in: &lines, at: 1) == 7 && String(lines.characters) == "위\n$$ x\n")
+        // On an empty line, that line; the line break already there is the one after it.
+        var empty = AttributedString("위\n\n아래")
+        #expect(MemoMath.insert("y", display: true, in: &empty, at: 2) == 7 && String(empty.characters) == "위\n$$ y\n아래")
+        #expect(MemoMath.insert("  ", display: false, in: &empty, at: 0) == nil)
+
+        // Changed: the letters take the new LaTeX in the formula's look; emptied, it goes.
+        let stored = try #require(MemoMath.formulas(in: MemoNSText.make(text), paragraph: NSRange(location: 0, length: 12)).first)
+        var changed = text
+        #expect(MemoMath.replace(stored, with: "\\pi d", in: &changed) == 9 && String(changed.characters) == "넓이는 \\pi d\n끝")
+        let changedFormula = try #require(MemoMath.formulas(in: changed).first)
+        #expect(changed[changedFormula.range].runs.allSatisfy { $0[MemoAttributes.Bold.self] == true })
+        var cleared = text
+        #expect(MemoMath.replace(stored, with: "", in: &cleared) == 4 && String(cleared.characters) == "넓이는 \n끝")
+        let line = try #require(MemoMath.formulas(in: MemoNSText.make(empty), paragraph: NSRange(location: 2, length: 5)).first)
+        var newLine = empty
+        _ = MemoMath.replace(line, with: "z^2", in: &newLine)
+        #expect(String(newLine.characters) == "위\n$$ z^2\n아래")
+        var noLine = empty
+        #expect(MemoMath.replace(line, with: "", in: &noLine) == 2 && String(noLine.characters) == "위\n아래")
+        // The letters moved meanwhile: not that formula any more, and nothing changes.
+        var moved = AttributedString("앞") + text
+        #expect(MemoMath.replace(stored, with: "q", in: &moved) == nil && String(moved.characters) == "앞넓이는 \\pi r^2\n끝")
+    }
+
     @Test func formulasSurviveTheRoundTripUnchanged() throws {
         var text = styled("근의 공식: ")
         text += styled("x = \\frac{-b}{2a}", math)

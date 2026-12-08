@@ -375,33 +375,6 @@ private struct EndLine: View {
     }
 }
 
-extension TodoNames {
-    /// 넘기기's quick choices, in groups: the next period of each size, then this row's own week
-    /// and month. The period the row is in is left out.
-    static func passTargets(from period: Period) -> [[TodoTargets.Target]] {
-        let calendar = period.calendar
-        func target(_ name: String, _ p: Period) -> TodoTargets.Target {
-            let detail: String = switch p.scope {
-            case .day: "\(calendar.component(.month, from: p.start))월 \(calendar.component(.day, from: p.start))일"
-            case .week: p.title
-            case .month: "\(calendar.component(.month, from: p.start))월"
-            }
-            return TodoTargets.Target(name: name, detail: detail, period: p)
-        }
-        let week = Period(containing: period.start, scope: .week, calendar: calendar)
-        let month = Period(containing: period.start, scope: .month, calendar: calendar)
-        switch period.scope {
-        case .day:
-            return [[target("내일", period.advanced(by: 1)), target("다음 주", week.advanced(by: 1)), target("다음 달", month.advanced(by: 1))],
-                    [target("이번 주로", week), target("이번 달로", month)]]
-        case .week:
-            return [[target("다음 주", period.advanced(by: 1)), target("다음 달", month.advanced(by: 1))], [target("이번 달로", month)]]
-        case .month:
-            return [[target("다음 달", period.advanced(by: 1))]]
-        }
-    }
-}
-
 /// The ToDo list's keys, read from the window's events before anything else gets them, the way
 /// the memo box reads ⌘⇧T. Only while a row is picked and no text is being typed.
 struct TodoKeyHost: NSViewRepresentable {

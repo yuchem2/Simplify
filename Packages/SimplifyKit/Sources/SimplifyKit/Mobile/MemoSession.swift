@@ -142,6 +142,37 @@ public struct MemoSession {
         return true
     }
 
+    /// 메모 지우기 on memo `id` of the open period, with a tombstone so other devices lose it too
+    /// (`Memos.delete`), as the Mac's. The open memo goes with its unsaved letters (the app asks
+    /// first), and the one before it opens, or the one after for the first; another memo goes
+    /// while the open one stays as it is. False, with nothing changed, when the store refused.
+    @discardableResult
+    public mutating func delete(_ id: UUID) -> Bool {
+        guard let period else { return false }
+        let before = (try? Memos.notes(for: period, in: context)) ?? []
+        guard let index = before.firstIndex(where: { $0.id == id }) else { return false }
+        do {
+            try Memos.delete(id, in: context)
+        } catch {
+            context.rollback()
+            return false
+        }
+        guard id == noteID else { return true }
+        let rest = before.filter { $0.id != id }
+        noteID = rest.isEmpty ? nil : rest[max(0, min(index - 1, rest.count - 1))].id
+        chosen[Self.slot(period)] = noteID
+        load()
+        return true
+    }
+
+    /// The memo can be put in another place: not one that cannot be read (a newer version's, or
+    /// damaged), as the Mac leaves it where it is.
+    public func canMove(_ id: UUID) -> Bool {
+        if id == noteID { return !isUnreadable }
+        guard let note = (try? Memos.note(id: id, in: context)) ?? nil else { return false }
+        return MemoText.decodeIfReadable(note.body) != nil
+    }
+
     /// Saves the open memo and lets it go if nobody would miss it (blank, still `새 메모(n)`), as
     /// the Mac's editor does. False when its letters could not be saved.
     private mutating func leave() -> Bool {
@@ -228,6 +259,18 @@ public struct MemoSession {
             }
             return .kept
         }
+    }
+
+    /// A change the app makes through its own menu or sheet (a table's rows and columns, a
+    /// formula, an attached file): kept as made, past the locks, which only keep typing from
+    /// breaking those (`MemoLocks`).
+    public mutating func put(_ changed: AttributedString) -> Change {
+        guard canEdit else { return .blocked }
+        guard changed != text else { return .unchanged }
+        gate.load(changed)
+        text = changed
+        version += 1
+        return .kept
     }
 
     /// The line holds a table row, a formula or an attachment.

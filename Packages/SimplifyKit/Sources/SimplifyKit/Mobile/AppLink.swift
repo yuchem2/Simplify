@@ -73,8 +73,8 @@ public enum DayFollow {
         return calendar.startOfDay(for: moved)
     }
 
-    /// The header between ‹ and ›: `12월 7일 월`, `12월 2주`, `12월 2026`. A week is named by the
-    /// month and week of its first day.
+    /// The header between ‹ and ›: `12월 7일 월`, `12월 1주차`, `12월 2026`. A week is named as the
+    /// Mac names it (`Period.weekOfMonth`).
     public static func title(_ day: Date, scope: PeriodScope, calendar: Calendar) -> (main: String, small: String) {
         switch scope {
         case .day:
@@ -84,9 +84,8 @@ public enum DayFollow {
             let period = Period(containing: day, scope: .week, calendar: calendar)
             let first = period.start
             let last = calendar.date(byAdding: .day, value: 6, to: first)!
-            let c = calendar.dateComponents([.month, .weekOfMonth], from: first)
             let span = "\(calendar.component(.month, from: first)).\(calendar.component(.day, from: first)) – \(calendar.component(.month, from: last)).\(calendar.component(.day, from: last))"
-            return ("\(c.month!)월 \(c.weekOfMonth!)주", span)
+            return ("\(calendar.component(.month, from: first))월 \(period.weekOfMonth)주차", span)
         case .month:
             let c = calendar.dateComponents([.year, .month], from: day)
             return ("\(c.month!)월", "\(c.year!)")

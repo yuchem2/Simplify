@@ -282,8 +282,9 @@ final class MemoBook {
 
     /// 앞으로 옮기기 (-1) and 뒤로 옮기기 (1): one place over among its period's tabs.
     func move(_ id: UUID, by step: Int) {
-        guard let period = period(of: id), let index = tabs(for: period).firstIndex(where: { $0.id == id }) else { return }
-        move(id, to: step < 0 ? index - 1 : index + 2)
+        guard (try? Memos.move(id, by: step, in: context)) == true else { return }
+        changed()
+        onLocalChange?()
     }
 
     /// The memo can be dragged to another place: one that cannot be read (a newer version's, or
@@ -320,13 +321,7 @@ final class MemoBook {
     /// Every attachment the stored memos use, by id; nil when a memo cannot be read (it may use
     /// any) or the store cannot be read.
     func attachmentsInUse() -> [String: MemoAttachments.Ref]? {
-        guard let notes = try? context.fetch(FetchDescriptor<DiaryNote>()) else { return nil }
-        var found: [String: MemoAttachments.Ref] = [:]
-        for note in notes {
-            guard let text = MemoText.decodeIfReadable(note.body) else { return nil }
-            for item in MemoAttachments.attachments(in: text) { found[item.ref.id] = item.ref }
-        }
-        return found
+        Memos.attachmentsInUse(in: context)
     }
 
     /// Attached files no memo uses are cleared away once their wait is over: when a memo drops

@@ -268,6 +268,76 @@ struct EventSheet: View {
     }
 }
 
+/// An event this phone cannot change (a holiday, a read-only calendar, an account to connect
+/// again), as the Mac's `EventDetailView`: what, when, which calendar, where, its notes, and why
+/// it cannot be changed in place of 편집 and 삭제.
+struct EventDetailSheet: View {
+    let occurrence: EventOccurrence
+    let calendars: CalendarController
+    let calendar: Calendar
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let source = calendars.sources[occurrence.sourceID]
+        let event = calendars.event(id: occurrence.eventID)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer()
+                Button("닫기") { dismiss() }.buttonStyle(DrawnButtonStyle(.plain))
+            }
+            .padding(.horizontal, Metrics.spaceXl)
+            .padding(.top, Metrics.spaceL)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Metrics.spaceL) {
+                    HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceM) {
+                        if source?.isHoliday != true {
+                            Mark(source?.look.ink, size: 11, outlined: false, shape: source?.look.shape)
+                        }
+                        Text(occurrence.title).font(.display(20))
+                            .foregroundStyle(source?.isHoliday == true ? Color.holiday : Color.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    VStack(alignment: .leading, spacing: Metrics.spaceS) {
+                        fact("clock", EventText.when(occurrence, isReminder: source?.isReminderList == true, calendar: calendar))
+                        if let repeats = event.flatMap({ EventText.repeats($0, start: occurrence.start, calendar: calendar) }) {
+                            fact("repeat", repeats.text, soft: repeats.end)
+                        }
+                        if let source {
+                            fact("calendar", source.name, soft: calendars.accounts.first { $0.id == source.accountID }?.provider.label)
+                        }
+                        if let location = occurrence.location, !location.isEmpty {
+                            fact("mappin.and.ellipse", location)
+                        }
+                    }
+                    if let notes = event?.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                        Rectangle().fill(.ink).frame(height: Metrics.line)
+                        Text(notes).font(.system(size: 15)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                    Rectangle().fill(.ink).frame(height: Metrics.line)
+                    Label(calendars.readOnlyReason(occurrence.sourceID), systemImage: "lock")
+                        .font(.system(size: 12)).foregroundStyle(.inkSoft)
+                }
+                .padding(Metrics.spaceXl)
+            }
+        }
+        .foregroundStyle(.ink)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color.paper)
+        .presentationCornerRadius(0)
+        .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.lineSpine) }
+    }
+
+    private func fact(_ icon: String, _ text: String, soft: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceM) {
+            Image(systemName: icon).font(.system(size: 11)).foregroundStyle(.inkSoft).frame(width: 14)
+            Text("\(text)\(Text(soft.map { " · " + $0 } ?? "").foregroundStyle(.inkSoft))").font(.system(size: 15))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// The ledger's switch: a square 34×20 outline; on, filled with ink and the knob in paper.
 struct InkToggle: View {
     @Binding var isOn: Bool

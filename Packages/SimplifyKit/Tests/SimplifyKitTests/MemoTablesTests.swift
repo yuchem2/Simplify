@@ -190,6 +190,49 @@ struct MemoTablesTests {
         #expect(after.selection.location == 5)
     }
 
+    /// The 표 menu on the memo's letters (`MemoTableEditing.perform`, which the Mac's text view
+    /// asks too): the letters `MemoTables` gives, new letters rows of the table, line breaks of none.
+    @Test func theTableMenuMakesTheSameLettersInTheMemo() throws {
+        var row = AttributeContainer()
+        row[MemoAttributes.Table.self] = "t1"
+        func memo() -> AttributedString {
+            AttributedString("비용\n") + AttributedString("항목\t금액\t메모", attributes: row) + AttributedString("\n")
+                + AttributedString("디자인\t1,200,000\t시안 2종", attributes: row) + AttributedString("\n")
+                + AttributedString("개발\t3,400,000\t4주", attributes: row) + AttributedString("\n끝")
+        }
+        let caret = offset(of: "1,200,000", in: cost)
+        let table = rows(cost, 1...3)
+        let cases: [(MemoTableEditing.Action, MemoLists.Change?)] = [
+            (.rowAbove, MemoTables.insertRow(rows: table, at: 1, below: false, in: cost)),
+            (.rowBelow, MemoTables.insertRow(rows: table, at: 1, below: true, in: cost)),
+            (.columnLeft, MemoTables.insertColumn(rows: table, at: 1, right: false, caretRow: 1, in: cost)),
+            (.columnRight, MemoTables.insertColumn(rows: table, at: 1, right: true, caretRow: 1, in: cost)),
+            (.deleteRow, MemoTables.deleteRow(rows: table, at: 1, in: cost)),
+            (.deleteColumn, MemoTables.deleteColumn(rows: table, at: 1, caretRow: 1, in: cost)),
+            (.deleteTable, MemoTables.deleteTable(rows: table, in: cost)),
+        ]
+        for (action, expected) in cases {
+            var text = memo()
+            let change = try #require(expected)
+            let after = MemoTableEditing.perform(action, in: &text, selection: NSRange(location: caret, length: 0))
+            #expect(String(text.characters) == applied(change, to: cost) && after == change.selection, "\(action)")
+            for line in MemoTodoLines.lines(in: text) where !line.isEmpty {
+                let words = String(text[line].characters)
+                let marks = Set(text[line].runs[MemoAttributes.Table.self].map(\.0))
+                #expect(marks == (words == "비용" || words == "끝" ? [nil] : ["t1"]), "\(action) \(words)")
+            }
+            #expect(!text.characters.indices.contains { text.characters[$0].isNewline && text.runs[$0][MemoAttributes.Table.self] != nil })
+        }
+        // 표 넣기: two by two under the caret's line, rows of a new table; never inside a table.
+        var plain = AttributedString("위에 글")
+        let made = MemoTableEditing.perform(.insert, in: &plain, selection: NSRange(location: 2, length: 0))
+        #expect(String(plain.characters) == "위에 글\n\t\n\t" && made?.location == 5)
+        #expect(MemoTableLayout.table(in: MemoNSText.make(plain), at: 5)?.rows.count == 2)
+        var inTable = memo()
+        #expect(MemoTableEditing.perform(.insert, in: &inTable, selection: NSRange(location: caret, length: 0)) == nil && inTable == memo())
+        #expect(MemoTableEditing.perform(.rowBelow, in: &plain, selection: NSRange(location: 1, length: 0)) == nil)
+    }
+
     // MARK: Stored
 
     @Test func tableRowsAreStoredUnderTl() throws {

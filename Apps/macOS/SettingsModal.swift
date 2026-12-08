@@ -243,7 +243,7 @@ struct SettingsModal: View {
     /// 마지막으로 쓴 캘린더, or one calendar that can be written to. A chosen calendar that turned
     /// read-only or went away reads as the last one used, which is what new events then start in.
     private var newEventCalendarMenu: some View {
-        let chosen = calendars.preferredNewEventSource.flatMap { calendars.isWritable($0) ? calendars.sources[$0] : nil }
+        let chosen = calendars.chosenNewEventSource
         let shown = chosen ?? calendars.defaultSourceForNewEvent.flatMap { calendars.sources[$0] }
         return Button { isCalendarMenuOpen = true } label: {
             MenuLabel(text: chosen?.name ?? "마지막으로 쓴 캘린더", mark: shown?.look, isOpen: isCalendarMenuOpen)
@@ -626,15 +626,6 @@ extension SettingsModal {
 }
 
 extension CalendarProviderKind {
-    /// The tag beside an account: `Google`, `iCloud`, `이 Mac`.
-    var label: String {
-        switch self {
-        case .google: "Google"
-        case .icloud: "iCloud"
-        case .reminders: "이 Mac"
-        }
-    }
-
     var connectTitle: String {
         switch self {
         case .google: "Google 계정 연결"
@@ -654,7 +645,7 @@ private struct StyleButton: View {
     @State private var isOpen = false
 
     var body: some View {
-        let label = Self.label(source)
+        let label = source.styleLabel
         Button { isOpen = true } label: {
             HStack(spacing: Metrics.spaceS) {
                 Text(label)
@@ -677,12 +668,6 @@ private struct StyleButton: View {
         .anchoredPop(isPresented: $isOpen) {
             StylePop(sourceID: source.id, provider: provider, calendars: calendars) { isOpen = false }
         }
-    }
-
-    static func label(_ source: CalendarController.Source) -> String {
-        var parts = source.style.hasColor ? [source.look.name] : ["자동", source.look.name]
-        if let shape = source.style.shape { parts.append(shape.name) }
-        return parts.joined(separator: " · ")
     }
 }
 

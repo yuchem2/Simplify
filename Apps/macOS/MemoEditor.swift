@@ -353,22 +353,13 @@ final class MemoDraft {
     /// all inline code. Judged by the lines, since a caret at the start of a code line types with
     /// the plain line break before it.
     var isCode: Bool {
-        let lines = lineRanges(of: selectedRanges)
-        guard lines.ranges.contains(where: { !$0.isEmpty }) else { return isOn(MemoAttributes.Code.self) }
-        if text[lines].runs[MemoAttributes.Code.self].allSatisfy({ $0.0 == true }) { return true }
-        // A caret typing inline code.
-        if !hasSelectedText { return isOn(MemoAttributes.InlineCode.self) }
-        guard let pick = inlinePick else { return false }
-        return text[pick].runs[MemoAttributes.InlineCode.self].allSatisfy { $0.0 == true }
+        MemoFormat.isCode(selectedRanges, in: text, codeOn: isOn(MemoAttributes.Code.self), inlineOn: isOn(MemoAttributes.InlineCode.self))
     }
 
     /// The picked letters when they are part of one line: one range, no line break in it, short
     /// of the whole line. `{ }` makes these inline code instead of a code block.
     var inlinePick: Range<AttributedString.Index>? {
-        let picked = selectedRanges.filter { !$0.isEmpty }
-        guard picked.count == 1, let range = picked.first, !text[range].characters.contains(where: \.isNewline) else { return nil }
-        guard lineRanges(of: [range]).ranges.first != range else { return nil }
-        return range
+        MemoFormat.inlinePick(selectedRanges, in: text)
     }
 
     func toggle<K: AttributedStringKey>(_ key: K.Type) where K.Value == Bool {
@@ -394,39 +385,18 @@ final class MemoDraft {
     /// block takes whole lines: every line the selection touches, with no pick or a pick across
     /// lines (or the whole line); a code block line goes back to plain whole, however it is picked.
     func toggleCode() {
-        let lines = lineRanges(of: selectedRanges)
-        let inBlock = lines.ranges.contains { !$0.isEmpty } && text[lines].runs[MemoAttributes.Code.self].allSatisfy { $0.0 == true }
-        // A caret typing inline code stops typing it.
-        if !inBlock, !hasSelectedText, isOn(MemoAttributes.InlineCode.self) {
+        let ranges = selectedRanges
+        switch MemoFormat.codeChange(ranges, in: text, codeOn: isOn(MemoAttributes.Code.self), inlineOn: isOn(MemoAttributes.InlineCode.self)) {
+        case .stopTypingInline:
             change { $0[MemoAttributes.InlineCode.self] = nil }
-            return
+        case .inline(let pick, let on):
+            text.transform(updating: &selection) { MemoFormat.setInlineCode(on, pick, in: &$0) }
+        case .block(let on):
+            text.transform(updating: &selection) { MemoFormat.setCodeBlock(on, ranges, in: &$0) }
+            // Also the caret's typing style, so an empty line starts the block. Not for a selection,
+            // which may hold a line break that would carry code into the next line.
+            if !hasSelectedText { change { $0[MemoAttributes.Code.self] = on ? true : nil } }
         }
-        if !inBlock, let pick = inlinePick {
-            let on = !text[pick].runs[MemoAttributes.InlineCode.self].allSatisfy { $0.0 == true }
-            text.transform(updating: &selection) { text in
-                text[pick][MemoAttributes.InlineCode.self] = on ? true : nil
-                if on { text[pick][MemoAttributes.Highlight.self] = nil }
-            }
-            return
-        }
-        toggleCodeBlock()
-    }
-
-    private func toggleCodeBlock() {
-        let on = !isCode
-        var lines = lineRanges(of: selectedRanges)
-        // Off takes the line breaks around the lines too, so no code is left for a later edit to
-        // spread back over them.
-        if !on { widenToLineBreaks(&lines) }
-        text.transform(updating: &selection) { text in
-            text[lines][MemoAttributes.Code.self] = on ? true : nil
-            // The block takes over any inline code in its lines.
-            text[lines][MemoAttributes.InlineCode.self] = nil
-            if on { text[lines][MemoAttributes.Highlight.self] = nil }
-        }
-        // Also the caret's typing style, so an empty line starts the block. Not for a selection,
-        // which may hold a line break that would carry code into the next line.
-        if !hasSelectedText { change { $0[MemoAttributes.Code.self] = on ? true : nil } }
     }
 
     /// A caret at the front of a line does not go on typing inline code carried over the line
@@ -442,90 +412,32 @@ final class MemoDraft {
 
     /// The paragraph style the caret's or selection's lines share; nil for body lines or a mix.
     var paragraph: MemoParagraph? {
-        let lines = lineRanges(of: selectedRanges)
-        guard lines.ranges.contains(where: { !$0.isEmpty }) else { return shared(MemoAttributes.Paragraph.self) }
-        let values = Set(text[lines].runs[MemoAttributes.Paragraph.self].map(\.0))
-        return values.count == 1 ? values.first! : nil
+        MemoFormat.lineValue(MemoAttributes.Paragraph.self, selectedRanges, in: text) ?? shared(MemoAttributes.Paragraph.self)
     }
 
     /// 제목, 머리말, 부머리말 (nil: 본문), on every line the selection touches.
     func setParagraph(_ paragraph: MemoParagraph?) {
-        var lines = lineRanges(of: selectedRanges)
-        // Off takes the line breaks around the lines too, as a code block's does.
-        if paragraph == nil { widenToLineBreaks(&lines) }
-        text.transform(updating: &selection) { text in
-            text[lines][MemoAttributes.Paragraph.self] = paragraph
-        }
+        let ranges = selectedRanges
+        text.transform(updating: &selection) { MemoFormat.setParagraph(paragraph, ranges, in: &$0) }
         // An empty line types in the style it was given.
         if !hasSelectedText { change { $0[MemoAttributes.Paragraph.self] = paragraph } }
     }
 
     /// The alignment the caret's or selection's lines share; nil for left lines or a mix.
     var align: MemoAlign? {
-        let lines = lineRanges(of: selectedRanges)
-        guard lines.ranges.contains(where: { !$0.isEmpty }) else { return shared(MemoAttributes.Align.self) }
-        let values = Set(text[lines].runs[MemoAttributes.Align.self].map(\.0))
-        return values.count == 1 ? values.first! : nil
+        MemoFormat.lineValue(MemoAttributes.Align.self, selectedRanges, in: text) ?? shared(MemoAttributes.Align.self)
     }
 
-    /// The caret's line can be centred or right-set (`canTakeAlign`).
+    /// The caret's line can be centred or right-set (`MemoFormat.canTakeAlign`).
     var canAlign: Bool {
-        guard let caret = selectedRanges.first?.lowerBound else { return false }
-        let string = String(text.characters) as NSString
-        let location = text.characters[..<caret].reduce(0) { $0 + $1.utf16.count }
-        let line = MemoLists.lineContent(of: string.lineRange(for: NSRange(location: location, length: 0)), in: string)
-        // The line's first letter, wherever the caret is on it.
-        var start = caret
-        while start > text.startIndex, !text.characters[text.characters.index(before: start)].isNewline {
-            start = text.characters.index(before: start)
-        }
-        let run = line.length > 0 ? text.runs[start] : nil
-        return canTakeAlign(line, in: string, run: run)
-    }
-
-    /// A line of words: list, quote, table, code block, timeline lines and their children, and
-    /// rules keep to their own columns, so stay left. `run` is the line's first run (nil when empty).
-    private func canTakeAlign(_ line: NSRange, in string: NSString, run: AttributedString.Runs.Run?) -> Bool {
-        guard line.length > 0, let run else { return true }
-        let letters = string.substring(with: line)
-        return MemoLists.marker(in: string, line: line) == nil && !MemoTimeline.isChild(line, in: string)
-            && run[MemoAttributes.Table.self] == nil && run[MemoAttributes.Code.self] != true
-            && MemoTimeline.stampLength(letters) == nil && !MemoTimeline.isRule(letters)
+        MemoFormat.canAlign(selectedRanges, in: text)
     }
 
     /// 왼쪽·가운데·오른쪽 정렬 (nil: left), on every line the selection touches that can take it
-    /// (`canTakeAlign`). A beep when none can.
+    /// (`MemoFormat.alignLines`). A beep when none can.
     func setAlign(_ align: MemoAlign?) {
         guard !isUnreadable else { return NSSound.beep() }
-        let string = String(text.characters) as NSString
-        // Judged against the selection itself: a caret is an empty range, which a range set drops.
-        let picked = selectedRanges
-        let characters = text.characters
-        var lines = RangeSet<AttributedString.Index>()
-        var hasEmpty = false
-        var offset = 0
-        for line in MemoTodoLines.lines(in: text) {
-            let length = text[line].characters.reduce(0) { $0 + $1.utf16.count }
-            // The line break after it, in UTF-16 units (`\r\n` is one letter of two).
-            let breakLength = line.upperBound < characters.endIndex ? characters[line.upperBound].utf16.count : 0
-            defer { offset += length + breakLength }
-            let touched = picked.contains { range in
-                range.isEmpty ? line.lowerBound <= range.lowerBound && range.lowerBound <= line.upperBound
-                    : range.overlaps(line) || (line.isEmpty && range.lowerBound <= line.lowerBound && line.lowerBound < range.upperBound)
-            }
-            guard touched else { continue }
-            if line.isEmpty {
-                // Its line break is the line TextKit draws: it takes the alignment too.
-                hasEmpty = true
-                if line.lowerBound < characters.endIndex { lines.insert(line.lowerBound, within: characters) }
-                continue
-            }
-            guard canTakeAlign(NSRange(location: offset, length: length), in: string, run: text.runs[line.lowerBound]) else { continue }
-            lines.insert(contentsOf: line)
-        }
-        guard !lines.isEmpty || hasEmpty else { return NSSound.beep() }
-        // Off takes the line breaks around the lines too, as a paragraph style's does.
-        if align == nil { widenToLineBreaks(&lines) }
+        guard let lines = MemoFormat.alignLines(for: align, selectedRanges, in: text) else { return NSSound.beep() }
         if !lines.isEmpty {
             text.transform(updating: &selection) { text in
                 text[lines][MemoAttributes.Align.self] = align
@@ -538,27 +450,9 @@ final class MemoDraft {
     /// 지우기: back to plain text. A code block and a paragraph style go whole lines at a time,
     /// as they came.
     func clearFormatting() {
-        var lines = lineRanges(of: selectedRanges)
-        widenToLineBreaks(&lines)
-        text.transform(updating: &selection) { text in
-            text[lines][MemoAttributes.Code.self] = nil
-            text[lines][MemoAttributes.Paragraph.self] = nil
-            text[lines][MemoAttributes.Align.self] = nil
-        }
-        change { container in
-            container[MemoAttributes.Bold.self] = nil
-            container[MemoAttributes.Italic.self] = nil
-            container[MemoAttributes.Underline.self] = nil
-            container[MemoAttributes.Strike.self] = nil
-            container[MemoAttributes.Paragraph.self] = nil
-            container[MemoAttributes.Code.self] = nil
-            container[MemoAttributes.InlineCode.self] = nil
-            container[MemoAttributes.Align.self] = nil
-            container[MemoAttributes.Math.self] = nil
-            container[MemoAttributes.Script.self] = nil
-            container[MemoAttributes.Ink.self] = nil
-            container[MemoAttributes.Highlight.self] = nil
-        }
+        let ranges = selectedRanges
+        text.transform(updating: &selection) { MemoFormat.clearLines(ranges, in: &$0) }
+        change { MemoFormat.clear(&$0) }
     }
 
     /// The editor's onChange picks up the new text and schedules the save.
@@ -607,43 +501,11 @@ final class MemoDraft {
         }
     }
 
-    /// The line breaks on either side of each line, added in.
-    private func widenToLineBreaks(_ lines: inout RangeSet<AttributedString.Index>) {
-        let characters = text.characters
-        for line in lines.ranges {
-            if line.lowerBound > characters.startIndex { lines.insert(characters.index(before: line.lowerBound), within: characters) }
-            if line.upperBound < characters.endIndex { lines.insert(line.upperBound, within: characters) }
-        }
-    }
-
     var selectedRanges: [Range<AttributedString.Index>] {
         switch selection.indices(in: text) {
         case .insertionPoint(let index): [index..<index]
         case .ranges(let ranges): Array(ranges.ranges)
         }
-    }
-
-    /// Each range widened to the whole lines it touches, line breaks left out. A selection that
-    /// ends just after a line break (a triple-click) stays on its own line.
-    private func lineRanges(of ranges: [Range<AttributedString.Index>]) -> RangeSet<AttributedString.Index> {
-        let characters = text.characters
-        var lines = RangeSet<AttributedString.Index>()
-        for range in ranges {
-            var start = range.lowerBound
-            while start > characters.startIndex, !characters[characters.index(before: start)].isNewline {
-                start = characters.index(before: start)
-            }
-            var end = range.upperBound
-            if !range.isEmpty, end > start, characters[characters.index(before: end)].isNewline {
-                end = characters.index(before: end)
-            } else {
-                while end < characters.endIndex, !characters[end].isNewline {
-                    end = characters.index(after: end)
-                }
-            }
-            lines.insert(contentsOf: start..<end)
-        }
-        return lines
     }
 }
 

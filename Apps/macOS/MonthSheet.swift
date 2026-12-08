@@ -189,7 +189,7 @@ private struct DayCell: View {
         if let slot {
             let anchor = EventAnchor.row(slot.occurrence.id, day: day, in: .month)
             EventRow(slot: slot, source: sources[slot.occurrence.sourceID], textSize: textSize,
-                     time: showsTimes ? cellTime(slot) : nil,
+                     time: showsTimes ? calendars.cellTime(slot.occurrence, calendar: model.calendar) : nil,
                      // A band repeats its title at the start of each row of the grid; a cell too
                      // narrow for words keeps the band's colour only.
                      showsTitle: (!slot.continuesFromPrevious || model.calendar.component(.weekday, from: day) == model.calendar.firstWeekday)
@@ -253,12 +253,6 @@ private struct DayCell: View {
     }
 
     /// `09:30` for a timed event; nothing for a reminder due on a day without a time.
-    private func cellTime(_ slot: OccurrenceBuilder.Slot) -> String? {
-        let start = slot.occurrence.start
-        if sources[slot.occurrence.sourceID]?.isReminderList == true, start == model.calendar.startOfDay(for: start) { return nil }
-        return DateText.shortClock(start, calendar: model.calendar)
-    }
-
     private var isWeekend: Bool {
         let weekday = model.calendar.component(.weekday, from: day)
         return weekday == 1 || weekday == 7

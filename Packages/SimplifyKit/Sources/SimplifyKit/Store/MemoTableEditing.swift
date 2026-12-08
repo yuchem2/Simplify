@@ -1,8 +1,8 @@
 import Foundation
 
 /// Editing a memo's tables as the Mac does, on the memo's own letters: the keys that move between
-/// cells or would take a table apart (`MemoTables`' rules), and a line partly in a table made a row
-/// throughout. The Mac's text view and the phone's editor both make their table edits this way,
+/// cells or would take a table apart (`MemoTables`' rules), the 표 menu's items, and a line partly
+/// in a table made a row throughout. The Mac's text view and the phone's editor both make their table edits this way,
 /// so the same key stores the same letters.
 public enum MemoTableEditing {
     public enum Key: Sendable {
@@ -42,6 +42,53 @@ public enum MemoTableEditing {
             if change == nil { return selection }
         }
         guard let change else { return nil }
+        return apply(change, id: id, to: &text)
+    }
+
+    /// The 표 menu's items (the Mac's 서식 menu and right-click menu).
+    public enum Action: Sendable {
+        case insert
+        case rowAbove, rowBelow, columnLeft, columnRight
+        case deleteRow, deleteColumn
+        /// 표를 글로 바꾸기: the rows lose their mark, no letter changes; the app makes it itself.
+        case toText
+        case deleteTable
+    }
+
+    /// What `action` does at `caret` in `letters`, and the table its new letters are rows of (a new
+    /// id for 표 넣기). Nil where it makes none: 표 넣기 in a table, an item outside one, a column
+    /// taken from two, or 표를 글로 바꾸기. The Mac's text view and the phone's editor both ask here.
+    public static func change(_ action: Action, in letters: NSAttributedString, caret: Int) -> (change: MemoLists.Change, id: String)? {
+        let string = letters.string
+        if action == .insert {
+            guard MemoTableLayout.table(in: letters, at: caret) == nil else { return nil }
+            return (MemoTables.newTable(in: string, caret: caret), String(UUID().uuidString.prefix(8)).lowercased())
+        }
+        guard let table = MemoTableLayout.table(in: letters, at: caret),
+              let here = MemoTables.cell(at: caret, rows: table.rows, in: string as NSString) else { return nil }
+        let change: MemoLists.Change? = switch action {
+        case .insert, .toText: nil
+        case .rowAbove: MemoTables.insertRow(rows: table.rows, at: here.row, below: false, in: string)
+        case .rowBelow: MemoTables.insertRow(rows: table.rows, at: here.row, below: true, in: string)
+        case .columnLeft: MemoTables.insertColumn(rows: table.rows, at: here.column, right: false, caretRow: here.row, in: string)
+        case .columnRight: MemoTables.insertColumn(rows: table.rows, at: here.column, right: true, caretRow: here.row, in: string)
+        case .deleteRow: MemoTables.deleteRow(rows: table.rows, at: here.row, in: string)
+        case .deleteColumn: MemoTables.deleteColumn(rows: table.rows, at: here.column, caretRow: here.row, in: string)
+        case .deleteTable: MemoTables.deleteTable(rows: table.rows, in: string)
+        }
+        return change.map { ($0, table.id) }
+    }
+
+    /// The 표 menu's `action` made in `text` as the Mac makes it: the selection after it, or nil
+    /// where it makes none.
+    public static func perform(_ action: Action, in text: inout AttributedString, selection: NSRange) -> NSRange? {
+        guard let made = change(action, in: MemoNSText.make(text), caret: selection.location) else { return nil }
+        return apply(made.change, id: made.id, to: &text)
+    }
+
+    /// The edits made one after another: new letters plain letters of table `id`, line breaks of
+    /// none, as the Mac's `MemoTableKeys` makes them. Returns the selection the change gives.
+    private static func apply(_ change: MemoLists.Change, id: String?, to text: inout AttributedString) -> NSRange? {
         for edit in change.edits {
             guard let range = Range(edit.range, in: text) else { return nil }
             var added = AttributedString(edit.text)

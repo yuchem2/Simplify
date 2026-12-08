@@ -5,9 +5,9 @@ import SwiftUI
 import SimplifyKit
 
 /// The phone's memos: the period's tabs, the open memo (`MemoSession`, which holds the rules that
-/// keep words from being lost), saving after a pause, and the format bar's changes. Formulas and
-/// attachments are shown but not changed in this version; a table's cells take typing, its rows and
-/// columns stay (`MemoLocks`).
+/// keep words from being lost), saving after a pause, and the format bar's changes. Typing never
+/// breaks a formula, an attached file or a table's rows and columns (`MemoLocks`); the 수식 sheet,
+/// 첨부 and the 표 menu change them through `MemoSession.put`.
 @MainActor
 @Observable
 final class PhoneMemos {
@@ -34,10 +34,18 @@ final class PhoneMemos {
         didSet { todos.onChange = onLocalChange }
     }
     @ObservationIgnored private var seenOutsideChange: Date?
+    /// Clears away attached files no memo uses; not in sample runs, whose memos are not the stored ones.
+    @ObservationIgnored private let sweepsAttachments: Bool
+    /// The attached files here: the App Group's `Attachments`, as the Mac's.
+    let attachmentStore = AttachmentStore.shared()
+        ?? AttachmentStore(root: URL.applicationSupportDirectory.appending(path: AttachmentStore.folderName, directoryHint: .isDirectory))
+    /// This run, for `MemoAttachments.sweep`'s grace.
+    @ObservationIgnored private let launch = UUID().uuidString
 
-    init(container: ModelContainer, isSaved: Bool) {
+    init(container: ModelContainer, isSaved: Bool, sweepsAttachments: Bool = false) {
         self.container = container
         self.isSaved = isSaved
+        self.sweepsAttachments = sweepsAttachments
         session = MemoSession(context: container.mainContext)
         todos = TodoBook(context: container.mainContext)
         keys = (try? Memos.keys(in: container.mainContext)) ?? []
@@ -82,11 +90,60 @@ final class PhoneMemos {
         }
     }
 
+    // MARK: The tab menu
+
+    /// 이름 바꾸기 (`Memos.rename`, the Mac's rule). Left as it is when the name typed is the one
+    /// shown, so a memo going by its period's name (하루) does not take it as its own.
+    func rename(_ id: UUID, to typed: String, shown: String) {
+        beginChange()
+        let wanted = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard wanted != shown, (try? Memos.rename(id, to: wanted, in: context)) != nil else { return }
+        revision += 1
+        refreshKeys()
+        onLocalChange?()
+    }
+
+    /// 앞으로 옮기기 (-1) and 뒤로 옮기기 (1): the Mac's places (`Memos.move`).
+    func move(_ id: UUID, by step: Int) {
+        guard (try? Memos.move(id, by: step, in: context)) == true else { return }
+        revision += 1
+        onLocalChange?()
+    }
+
+    func canMove(_ id: UUID) -> Bool { session.canMove(id) }
+
+    static func deleteQuestion(_ name: String) -> String { "‘\(name)’ 메모를 지우면 쓴 글도 함께 지워져요." }
+
+    /// 메모 지우기 asks first, as the Mac's: a memo with words, or one that cannot be read.
+    func asksToDelete(_ id: UUID) -> Bool {
+        beginChange()
+        let words = id == noteID ? (isUnreadable ? nil : text)
+            : ((try? Memos.note(id: id, in: context)) ?? nil).flatMap { MemoText.decodeIfReadable($0.body) }
+        return words.map { !MemoText.isBlank($0) } ?? true
+    }
+
+    /// 메모 지우기: gone here and, by its tombstone, on other devices (`MemoSession.delete`). The
+    /// open memo goes with its letters, and the one before it opens.
+    func delete(_ id: UUID) {
+        beginChange()
+        let wasOpen = id == noteID
+        if wasOpen { stopSaveTimer() }
+        guard session.delete(id) else {
+            notice = "메모를 지우지 못했어요. 잠시 뒤 다시 해 주세요."
+            return
+        }
+        WidgetRefresh.request()
+        onLocalChange?()
+        sweepAttachments()
+        if wasOpen { opened() } else { revision += 1; refreshKeys() }
+        if session.waiting != nil { _ = inStep() }
+    }
+
     // MARK: The open memo
 
     static let saveFailed = "메모를 저장하지 못해서 이 메모에 남아 있어요. 잠시 뒤 다시 저장해요."
     static let diverged = "다른 기기가 이 메모를 이 버전에서 읽을 수 없는 형식으로 바꿨어요. 여기서 쓴 글을 새 메모로 남기거나, 다른 기기 것을 따를 수 있어요."
-    static let locked = "표·수식·첨부가 있는 줄은 이 버전에서 보기만 해요. 줄을 바꿔서 쓰거나 Mac에서 고쳐 주세요."
+    static let locked = "수식·첨부와 표의 행·열은 타이핑으로 바꿀 수 없어요. 수식·첨부는 눌러서, 표는 서식 줄의 표 메뉴로 고쳐 주세요."
 
     /// The open memo takes typing now: not while another period waits for its letters to be saved,
     /// nor while the store holds a newer version's body (`MemoSession.canEdit`).
@@ -400,12 +457,85 @@ final class PhoneMemos {
         apply { $0[picked][key] = on ? true : nil }
     }
 
-    /// The selection's lines become headings, or plain lines again when they all are.
-    func toggleHeading() {
+    /// The selection as the Mac's editor holds it (`MemoFormat`): one range, a caret an empty one.
+    private var ranges: MemoFormat.Ranges {
+        if let range = Range(selectedRange, in: text) { return [range] }
+        return [text.endIndex..<text.endIndex]
+    }
+
+    /// The value every picked letter (or the next typed letter) has, nil when they differ.
+    func shared<K: AttributedStringKey>(_ key: K.Type) -> K.Value? where K.Value: Hashable & Sendable {
+        if let picked { let values = Set(text[picked].runs[key].map(\.0)); return values.count == 1 ? values.first! : nil }
+        return typingValues?()[key]
+    }
+
+    /// 글자색 and 형광펜 (nil: none) on the picked letters, or the letters typed next.
+    func set<K: AttributedStringKey>(_ key: K.Type, _ value: K.Value?) where K.Value: Sendable {
         beginChange()
-        let lines = lineRanges()
-        let on = !text[lines].runs[MemoAttributes.Paragraph.self].allSatisfy { $0.0 == .heading }
-        apply { $0[lines][MemoAttributes.Paragraph.self] = on ? .heading : nil }
+        guard let picked else {
+            typing? { $0[key] = value }
+            return
+        }
+        apply { $0[picked][key] = value }
+    }
+
+    /// The style the selection's lines share (`MemoFormat.lineValue`), for the bar's marks.
+    var paragraph: MemoParagraph? {
+        MemoFormat.lineValue(MemoAttributes.Paragraph.self, ranges, in: text) ?? typingValues?()[MemoAttributes.Paragraph.self]
+    }
+
+    var align: MemoAlign? {
+        MemoFormat.lineValue(MemoAttributes.Align.self, ranges, in: text) ?? typingValues?()[MemoAttributes.Align.self]
+    }
+
+    var isCode: Bool {
+        MemoFormat.isCode(ranges, in: text, codeOn: isOn(MemoAttributes.Code.self), inlineOn: isOn(MemoAttributes.InlineCode.self))
+    }
+
+    /// 제목, 머리말, 부머리말 (nil: 본문) on the selection's lines, as the Mac's ⌥⌘1–0.
+    func setParagraph(_ paragraph: MemoParagraph?) {
+        beginChange()
+        let ranges = self.ranges
+        apply { MemoFormat.setParagraph(paragraph, ranges, in: &$0) }
+        // An empty line types in the style it was given.
+        if picked == nil { typing? { $0[MemoAttributes.Paragraph.self] = paragraph } }
+    }
+
+    /// 왼쪽·가운데·오른쪽 정렬 on the lines that can take it (`MemoFormat.alignLines`).
+    func setAlign(_ align: MemoAlign?) {
+        beginChange()
+        guard let lines = MemoFormat.alignLines(for: align, ranges, in: text) else {
+            notice = "목록·표·코드·시각 줄은 왼쪽에 둬요."
+            return
+        }
+        if !lines.isEmpty { apply { $0[lines][MemoAttributes.Align.self] = align } }
+        if picked == nil { typing? { $0[MemoAttributes.Align.self] = align } }
+    }
+
+    /// `{ }`: inline code for letters picked within a line, else a code block (`MemoFormat.codeChange`).
+    func toggleCode() {
+        beginChange()
+        let ranges = self.ranges
+        switch MemoFormat.codeChange(ranges, in: text, codeOn: isOn(MemoAttributes.Code.self), inlineOn: isOn(MemoAttributes.InlineCode.self)) {
+        case .stopTypingInline:
+            typing? { $0[MemoAttributes.InlineCode.self] = nil }
+        case .inline(let pick, let on):
+            apply { MemoFormat.setInlineCode(on, pick, in: &$0) }
+        case .block(let on):
+            apply { MemoFormat.setCodeBlock(on, ranges, in: &$0) }
+            if picked == nil { typing? { $0[MemoAttributes.Code.self] = on ? true : nil } }
+        }
+    }
+
+    /// 서식 지우기: plain letters again, line styles whole lines at a time (`MemoFormat.clear`).
+    func clearFormatting() {
+        beginChange()
+        let ranges = self.ranges, picked = self.picked
+        apply { text in
+            MemoFormat.clearLines(ranges, in: &text)
+            if let picked { MemoFormat.clear(picked, in: &text) }
+        }
+        typing? { MemoFormat.clear(&$0) }
     }
 
     /// Return, Delete or Tab where it is a table's or a list's key, as on the Mac
@@ -442,23 +572,160 @@ final class PhoneMemos {
         scheduleSave()
     }
 
-    /// The selection's lines become a bulleted list, or plain lines again (`MemoLists.setKind`).
-    func toggleList() {
+    /// The list kind of the line the selection starts on, in a quote or not (the Mac's `listKind`).
+    var listKind: MemoLists.Kind? {
+        MemoLists.marker(in: String(text.characters), at: selectedRange.location).flatMap { $0.kind == .quote ? nil : $0.kind }
+    }
+
+    /// 글머리·대시·번호 목록, 인용문: the selection's lines become `kind`, or plain lines again
+    /// when they all are (`MemoLists.setKind`), made as the Mac's text view makes them.
+    func setList(_ kind: MemoLists.Kind) {
+        editLines { MemoLists.setKind(kind, in: $0, selection: $1) }
+    }
+
+    /// 들여쓰기 (1) and 내어쓰기 (-1): list items a level, other lines by a leading tab (⌘] ⌘[).
+    func indentLines(by step: Int) {
+        editLines { MemoLists.indent(in: $0, selection: $1, by: step, listsOnly: false) }
+    }
+
+    private func editLines(_ make: (String, NSRange) -> MemoLists.Change?) {
         beginChange()
         // A table row's leading tab is a cell, not a level (the Mac refuses too).
-        guard !text[lineRanges()].runs.contains(where: { $0[MemoAttributes.Table.self] != nil }) else {
+        guard !text[MemoFormat.lines(of: ranges, in: text)].runs.contains(where: { $0[MemoAttributes.Table.self] != nil }) else {
             notice = "표 안에서는 목록을 만들 수 없어요."
             return
         }
-        let change = MemoLists.setKind(.bullet, in: String(text.characters), selection: selectedRange)
-        guard !change.edits.isEmpty else { return }
+        guard let change = make(String(text.characters), selectedRange), !change.edits.isEmpty else { return }
+        selectedRange = change.selection
+        apply { MemoListEditing.apply(change, to: &$0) }
+    }
+
+    // MARK: Links
+
+    /// Where ⌘K's address goes: the picked letters (one line, one cell, no file) and the link
+    /// already on all of them; with a caret, the link it stands in, or the caret itself, where the
+    /// address goes in. Nil where no link can go.
+    func linkTarget() -> (range: NSRange, address: String?)? {
+        beginChange()
+        guard canEdit else { return nil }
+        let letters = MemoNSText.make(text)
+        let length = letters.length
+        let picked = NSRange(location: min(selectedRange.location, length), length: max(0, min(selectedRange.length, length - min(selectedRange.location, length))))
+        if picked.length == 0 {
+            if let link = MemoLinks.link(in: letters, caret: picked.location) { return (link.range, link.address) }
+            return (picked, nil)
+        }
+        guard MemoLinks.canTake((letters.string as NSString).substring(with: picked)) else { return nil }
+        let found = MemoLinks.memoLinks(in: letters, range: picked)
+        return (picked, found.count == 1 && found[0].range == picked ? found[0].address : nil)
+    }
+
+    /// 넣기 or 고치기: the typed address on the letters, or in at the caret as a link. False for an
+    /// address no link may hold.
+    func putLink(_ typed: String, on range: NSRange) -> Bool {
+        guard let address = MemoLinks.address(typed) else { return false }
+        editLink(range, address)
+        return true
+    }
+
+    /// 링크 지우기: the letters stay, plain.
+    func removeLink(on range: NSRange) { editLink(range, nil) }
+
+    /// The Mac's `editLink`: the caret after the letters, so typing goes on past the link.
+    private func editLink(_ range: NSRange, _ address: String?) {
+        beginChange()
+        if let address, range.length == 0 {
+            var values = typingValues?() ?? AttributeContainer()
+            values[MemoAttributes.Todo.self] = nil
+            values[MemoAttributes.TodoBox.self] = nil
+            values[MemoAttributes.Link.self] = address
+            selectedRange = NSRange(location: range.location + (address as NSString).length, length: 0)
+            apply { text in
+                guard let at = Range(range, in: text) else { return }
+                text.replaceSubrange(at, with: AttributedString(address, attributes: values))
+            }
+            return
+        }
+        selectedRange = NSRange(location: NSMaxRange(range), length: 0)
         apply { text in
-            for edit in change.edits {
-                guard let range = Range(edit.range, in: text) else { return }
-                text.replaceSubrange(range, with: AttributedString(edit.text))
+            guard let at = Range(range, in: text) else { return }
+            text[at][MemoAttributes.Link.self] = nil
+            guard let address else { return }
+            for part in MemoLinks.carried(range, in: String(text.characters) as NSString) {
+                if let letters = Range(part, in: text) { text[letters][MemoAttributes.Link.self] = address }
             }
         }
-        selectedRange = change.selection
+    }
+
+    // MARK: Find
+
+    /// 찾기 is open: the editor draws the places found.
+    var isFinding = false
+    /// The words looked for (`MemoFind`), and what 바꾸기 puts in.
+    var findQuery = "" {
+        didSet { if findQuery != oldValue { foundIndex = MemoFind.firstIndex(from: selectedRange.location, in: found) } }
+    }
+    var findReplacement = ""
+    private var foundIndex: Int?
+
+    /// Every place found in the open memo, front to back (UTF-16).
+    var found: [NSRange] { MemoFind.matches(of: findQuery, in: text) }
+
+    /// The place shown, and its number among `found`.
+    var foundPlace: (index: Int, range: NSRange)? {
+        let places = found
+        guard !places.isEmpty else { return nil }
+        let index = foundIndex.map { min($0, places.count - 1) } ?? 0
+        return (index, places[index])
+    }
+
+    /// `3/7`, `없음`, or nothing before a word is typed (the Mac's).
+    var findCount: String {
+        guard !findQuery.isEmpty else { return "" }
+        guard let place = foundPlace else { return "없음" }
+        return "\(place.index + 1)/\(found.count)"
+    }
+
+    /// Bumped to have the editor pick `selectedRange` without the letters shown again (찾기 closing
+    /// on the place it showed).
+    private(set) var selectionRequest = 0
+
+    func pick(_ range: NSRange) {
+        selectedRange = range
+        selectionRequest += 1
+    }
+
+    /// 다음 (1) and 이전 (-1), going round at either end.
+    func stepFound(_ by: Int) {
+        foundIndex = MemoFind.step(foundPlace?.index, by: by, count: found.count)
+    }
+
+    /// 바꾸기: the shown place becomes the replacement, as typed there (its first letter's
+    /// formatting), and the next place is shown.
+    func replaceFound() {
+        beginChange()
+        guard canEdit, let place = foundPlace?.range, let range = Range(place, in: text) else { return }
+        let letters = MemoFind.replacement(findReplacement, inTable: text.runs[range.lowerBound][MemoAttributes.Table.self] != nil)
+        let before = text
+        apply { $0.replaceSubrange(range, with: AttributedString(letters, attributes: $0.runs[range.lowerBound].attributes)) }
+        guard text != before else { return }
+        foundIndex = MemoFind.firstIndex(from: place.location + (letters as NSString).length, in: found)
+    }
+
+    /// 모두 바꾸기: every place in one change, back to front so each is still where it was found.
+    func replaceAllFound() {
+        beginChange()
+        let places = found
+        guard canEdit, !places.isEmpty else { return }
+        let before = text
+        apply { text in
+            for place in MemoFind.replaceAllOrder(places) {
+                guard let range = Range(place, in: text) else { continue }
+                let letters = MemoFind.replacement(findReplacement, inTable: text.runs[range.lowerBound][MemoAttributes.Table.self] != nil)
+                text.replaceSubrange(range, with: AttributedString(letters, attributes: text.runs[range.lowerBound].attributes))
+            }
+        }
+        if text != before { notice = "\(places.count)곳을 바꿨어요." }
     }
 
     /// The caret's line becomes a ToDo of this period and a chip standing for it (⌘⇧T on the Mac).
@@ -501,26 +768,233 @@ final class PhoneMemos {
         onLocalChange?()
     }
 
-    /// Runs a change of the format bar through the memo's rules, then shows it.
-    private func apply(_ body: (inout AttributedString) -> Void) {
+    /// Runs a change of the format bar through the memo's rules, then shows it. `unlocked`: the
+    /// app's own change of a formula, a file or a table's shape, kept as made (`MemoSession.put`).
+    private func apply(unlocked: Bool = false, _ body: (inout AttributedString) -> Void) {
         beginChange()
         guard canEdit else { return }
         var new = text
         body(&new)
-        text = new
-        textChanged()
+        // Nothing changed (a caret's empty line): the editor is left alone, its typing style too.
+        guard new != text else { return }
+        if unlocked {
+            handle(session.put(new), typed: new)
+        } else {
+            text = new
+            textChanged()
+        }
         pushToEditor()
     }
 
-    /// The whole lines the selection touches, without their line breaks.
-    private func lineRanges() -> RangeSet<AttributedString.Index> {
-        let string = String(text.characters) as NSString
-        let lines = string.lineRange(for: NSRange(location: min(selectedRange.location, string.length), length: min(selectedRange.length, string.length - min(selectedRange.location, string.length))))
-        var result = RangeSet<AttributedString.Index>()
-        string.enumerateSubstrings(in: lines, options: [.byLines, .substringNotRequired]) { _, line, _, _ in
-            if let range = Range(line, in: self.text) { result.insert(contentsOf: range) }
+    /// A place in the letters (UTF-16) as a count of characters, which the attachment rules count in.
+    private static func characters(before location: Int, in text: AttributedString) -> Int {
+        guard let place = Range(NSRange(location: location, length: 0), in: text) else { return text.characters.count }
+        return text.characters.distance(from: text.startIndex, to: place.lowerBound)
+    }
+
+    private static func utf16(_ index: AttributedString.Index, in text: AttributedString) -> Int {
+        String(text[text.startIndex..<index].characters).utf16.count
+    }
+
+    // MARK: Tables
+
+    /// The 표 menu (`MemoTableEditing.perform`): 표 넣기, rows and columns in and out, 표 지우기, as the Mac's.
+    func table(_ action: MemoTableEditing.Action) {
+        beginChange()
+        let selection = selectedRange
+        apply(unlocked: true) { text in
+            if let after = MemoTableEditing.perform(action, in: &text, selection: selection) { selectedRange = after }
         }
-        if result.isEmpty, let range = Range(NSRange(location: lines.location, length: 0), in: text) { result.insert(contentsOf: range) }
-        return result
+        caretInTable = isInTableNow
+    }
+
+    /// The caret's table's columns, for 열 지우기 (two are the least).
+    var tableColumns: Int {
+        let letters = MemoNSText.make(text)
+        guard let table = MemoTableLayout.table(in: letters, at: min(selectedRange.location, letters.length)) else { return 0 }
+        return MemoTables.columnCount(of: table.rows, in: letters.string as NSString)
+    }
+
+    // MARK: Formulas
+
+    /// The 수식 sheet's formula: a new one at the caret, or one tapped while writing.
+    struct FormulaDraft: Identifiable {
+        let id = UUID()
+        var latex: String
+        var isDisplay: Bool
+        /// The formula being changed; nil for a new one.
+        let editing: MemoMath.StoredFormula?
+    }
+
+    /// The 수식 sheet is open on it.
+    var formulaDraft: FormulaDraft?
+
+    /// 수식 from the format bar: a new formula at the caret; not in a table, whose cells hold words.
+    func askForFormula() {
+        beginChange()
+        guard canEdit else { return }
+        guard !isInTableNow else {
+            notice = "표 안에는 수식을 넣을 수 없어요."
+            return
+        }
+        formulaDraft = FormulaDraft(latex: "", isDisplay: false, editing: nil)
+    }
+
+    /// A drawn formula tapped while writing: the sheet, to change it or take it away.
+    func editFormula(_ formula: MemoMath.StoredFormula) {
+        let letters = String(text.characters) as NSString
+        guard canEdit, NSMaxRange(formula.latex) <= letters.length else { return }
+        formulaDraft = FormulaDraft(latex: letters.substring(with: formula.latex), isDisplay: formula.isDisplay, editing: formula)
+    }
+
+    /// The sheet's 넣기 or 고치기; an emptied formula goes (`MemoMath.insert`, `replace`).
+    func putFormula(_ draft: FormulaDraft) {
+        beginChange()
+        let caret = selectedRange.location, typing = typingValues?() ?? AttributeContainer()
+        var placed = false
+        apply(unlocked: true) { text in
+            let after = if let editing = draft.editing { MemoMath.replace(editing, with: draft.latex, in: &text) }
+                else { MemoMath.insert(draft.latex, display: draft.isDisplay, in: &text, at: caret, typing: typing) }
+            guard let after else { return }
+            selectedRange = NSRange(location: after, length: 0)
+            placed = true
+        }
+        if !placed, draft.editing != nil, canEdit { notice = "그사이 수식이 바뀌었어요. 수식을 다시 눌러 주세요." }
+    }
+
+    // MARK: Attachments
+
+    /// A card tapped while writing, for its choices (열기, 첨부 지우기).
+    struct PickedCard: Identifiable {
+        let ref: MemoAttachments.Ref
+        /// Its letter, in the memo's letters (UTF-16).
+        let location: Int
+        var id: Int { location }
+    }
+
+    var pickedCard: PickedCard?
+    /// Ids another device has and this phone is bringing down (`PhoneSync`).
+    private(set) var attachmentsWaiting: Set<String> = []
+    /// Bumped when a file arrived, went, or started or stopped waiting: cards are drawn again.
+    private(set) var attachmentsRevision = 0
+
+    enum AttachmentState: Equatable {
+        case ready(size: Int64)
+        case waiting
+        case missing
+    }
+
+    /// Here, on its way from another device, or nowhere (the Mac's card states).
+    func state(_ ref: MemoAttachments.Ref) -> AttachmentState {
+        _ = attachmentsRevision
+        if let size = attachmentStore.size(ref) { return .ready(size: size) }
+        return attachmentsWaiting.contains(ref.id) ? .waiting : .missing
+    }
+
+    /// The card's line under the name, as the Mac's.
+    func status(_ ref: MemoAttachments.Ref) -> String {
+        switch state(ref) {
+        case .ready(let size): MemoAttachments.sizeText(size)
+        case .waiting: "다른 기기에서 받는 중…"
+        case .missing: "파일을 찾을 수 없어요 · 다른 기기에서 다시 맞춰 주세요"
+        }
+    }
+
+    /// The file to open, or nil with the reason said.
+    func file(_ ref: MemoAttachments.Ref) -> URL? {
+        switch state(ref) {
+        case .ready: return attachmentStore.url(for: ref)
+        case .waiting: notice = "다른 기기에서 받는 중이에요. 다 받으면 열 수 있어요."
+        case .missing: notice = "파일을 찾을 수 없어요. 다른 기기에서 다시 맞춰 주세요."
+        }
+        return nil
+    }
+
+    /// 첨부 › 파일: each file copied in (`AttachmentStore`), then on lines of their own at the caret.
+    func attach(files urls: [URL]) {
+        beginChange()
+        guard canEdit else { return }
+        var refs: [MemoAttachments.Ref] = []
+        var tooLarge = false, failed = false
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                refs.append(try attachmentStore.add(copying: url))
+            } catch AttachmentStore.Failure.tooLarge {
+                tooLarge = true
+            } catch {
+                failed = true
+            }
+        }
+        put(refs, tooLarge: tooLarge, failed: failed)
+    }
+
+    /// 첨부 › 사진: each picture's data, named as the Mac names a pasted one.
+    func attach(pictures: [(data: Data, fileExtension: String)], failed: Bool) {
+        beginChange()
+        guard canEdit else { return }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let stamp = formatter.string(from: .now)
+        var refs: [MemoAttachments.Ref] = []
+        var tooLarge = false, failed = failed
+        for picture in pictures {
+            do {
+                refs.append(try attachmentStore.add(data: picture.data, name: "이미지 \(stamp).\(picture.fileExtension)"))
+            } catch AttachmentStore.Failure.tooLarge {
+                tooLarge = true
+            } catch {
+                failed = true
+            }
+        }
+        put(refs, tooLarge: tooLarge, failed: failed)
+    }
+
+    private func put(_ refs: [MemoAttachments.Ref], tooLarge: Bool, failed: Bool) {
+        if !refs.isEmpty {
+            let caret = Self.characters(before: selectedRange.location, in: text)
+            apply(unlocked: true) { text in
+                let made = MemoAttachments.insertion(of: refs, in: text, at: caret)
+                text.insert(made.piece, at: text.characters.index(text.startIndex, offsetBy: made.at))
+                selectedRange = NSRange(location: Self.utf16(text.characters.index(text.startIndex, offsetBy: min(made.caret, text.characters.count)), in: text),
+                                        length: 0)
+            }
+        }
+        if tooLarge { notice = MemoAttachments.limitMessage } else if failed { notice = "붙이지 못한 파일이 있어요." }
+    }
+
+    /// 첨부 지우기 on the card at `location`: its letter goes, with its line when nothing else is on
+    /// it; the file is cleared away once no memo uses it.
+    func removeAttachment(at location: Int) {
+        beginChange()
+        apply(unlocked: true) { text in
+            guard let found = MemoAttachments.attachments(in: text).first(where: { Self.utf16($0.range.lowerBound, in: text) == location }) else { return }
+            let gone = MemoAttachments.removal(of: found.range, in: text)
+            let start = Self.utf16(gone.lowerBound, in: text)
+            text.removeSubrange(gone)
+            selectedRange = NSRange(location: start, length: 0)
+        }
+        // Saved first, so the sweep sees the memo without it.
+        flush()
+        sweepAttachments()
+    }
+
+    /// Every attachment the stored memos use (`PhoneSync`).
+    func attachmentsInUse() -> [String: MemoAttachments.Ref]? { Memos.attachmentsInUse(in: context) }
+
+    /// Attached files no memo uses are cleared away once their wait is over, as the Mac's: when a
+    /// memo or a card goes, at launch, and after another device's memos arrive.
+    func sweepAttachments() {
+        guard sweepsAttachments, isSaved else { return }
+        if !attachmentStore.sweep(referenced: attachmentsInUse().map { Set($0.keys) }, launch: launch).isEmpty { attachmentsRevision += 1 }
+    }
+
+    /// After a sync pass: which ids are on their way, and which arrived or went.
+    func attachmentsSynced(waiting: Set<String>, changed: Set<String>) {
+        guard waiting != attachmentsWaiting || !changed.isEmpty else { return }
+        attachmentsWaiting = waiting
+        attachmentsRevision += 1
     }
 }

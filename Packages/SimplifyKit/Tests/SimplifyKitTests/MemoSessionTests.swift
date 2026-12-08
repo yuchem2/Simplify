@@ -407,6 +407,24 @@ struct MemoSessionTests {
         #expect(fresh == .kept)
     }
 
+    /// A table's new row made by the 표 menu goes past the gate that judges typing, and is saved as made.
+    @Test func theAppsOwnChangesGoPastTheLocks() throws {
+        var row = AttributedString("가\t나")
+        row[MemoAttributes.Table.self] = "t1"
+        let note = try #require(try Memos.saveFirst(row, for: period, in: context))
+        var session = MemoSession(context: context)
+        session.open(period)
+        var text = session.text
+        #expect(MemoTableEditing.perform(.rowBelow, in: &text, selection: NSRange(location: 0, length: 0)) != nil)
+        // As typing, the new row's letters would lose their table mark.
+        var gate = MemoEditGate()
+        gate.load(session.text)
+        #expect(gate.edit(text) != .accepted(text))
+        #expect(session.put(text) == .kept && session.text == text)
+        session.flush()
+        #expect(MemoText.decode(note.body) == text)
+    }
+
     /// Review: a line made a ToDo is read after the save, which may join another device's words;
     /// the chip goes on the line as it is then, with that line's words.
     @Test func aLineIsMadeAToDoAfterTheSaveThatMayChangeIt() throws {

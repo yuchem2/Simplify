@@ -13,6 +13,12 @@ struct TodoPage: View {
     /// Where the open field is, so a tap on it does not put the keyboard away.
     @State private var fieldFrame: CGRect = .zero
     @State private var importing: Period?
+    /// 이름 고치기: the row whose title is a field in its place.
+    @State private var renaming: TodoEntry?
+    @State private var editTitle = ""
+    @FocusState private var isRenaming: Bool
+    /// 넘기기 › 다른 날짜…: the ToDo and the period it is passed from.
+    @State private var passing: (entry: TodoEntry, from: Period)?
     private nonisolated static let space = "todoPage"
 
     private var todos: TodoBook { memos.todos }
@@ -34,19 +40,28 @@ struct TodoPage: View {
         .coordinateSpace(.named(Self.space))
         // A tap anywhere but the open field (buttons still work) puts the keyboard away; typed words stay.
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named(Self.space)).onEnded { tap in
-            if !fieldFrame.contains(tap.location) { focus = nil }
+            // finishRenaming too, in case the field never got the keyboard.
+            if !fieldFrame.contains(tap.location) { focus = nil; isRenaming = false; finishRenaming() }
         })
         .onChange(of: focus) { old, new in
-            model.isEditingMemo = new != nil
+            model.isEditingMemo = new != nil || isRenaming
             // The keyboard went down on an empty field: fold it back to "할 일 추가". Checked after this
             // event's handlers, so Return's add and another group's "할 일 추가" come first.
             guard new == nil else { return }
             Task { if focus == nil, addingTo == old, newTitle.trimmingCharacters(in: .whitespaces).isEmpty { addingTo = nil } }
         }
+        // Return or the keyboard going down keeps the new name.
+        .onChange(of: isRenaming) { _, on in
+            model.isEditingMemo = on || focus != nil
+            if !on { finishRenaming() }
+        }
         // A swipe or ‹ › to another day.
-        .onChange(of: model.selectedDay) { focus = nil }
+        .onChange(of: model.selectedDay) { focus = nil; isRenaming = false }
         .sheet(isPresented: Binding { importing != nil } set: { if !$0 { importing = nil } }) {
             if let importing { TodoImportSheet(period: importing, model: model, memos: memos) }
+        }
+        .sheet(isPresented: Binding { passing != nil } set: { if !$0 { passing = nil } }) {
+            if let passing { TodoPassSheet(entry: passing.entry, from: passing.from, model: model, todos: todos) }
         }
         #if DEBUG && targetEnvironment(simulator)
         .task {
@@ -82,7 +97,7 @@ struct TodoPage: View {
                         .frame(minHeight: 40)
                         .ledgerRow(leading: Self.titleInset)
                 }
-                ForEach(entries, content: row)
+                ForEach(entries) { row($0, in: period(scope)) }
                 addLine(scope)
             }
         } header: {
@@ -122,33 +137,86 @@ struct TodoPage: View {
         .background(Color.paper)
     }
 
-    private func row(_ entry: TodoEntry) -> some View {
+    private func row(_ entry: TodoEntry, in home: Period) -> some View {
         let places = entry.elsewhere.compactMap { $0.period(calendar: model.calendar) }
-        return TodoRow(entry: entry, linked: places.isEmpty ? nil : places.map { TodoNames.short($0, now: model.today) }.joined(separator: " · ")) {
-            todos.setDone(entry.todoID, !entry.isDone)
+        return Group {
+            if renaming?.id == entry.id {
+                renameLine(entry)
+            } else {
+                TodoRow(entry: entry, linked: places.isEmpty ? nil : places.map { TodoNames.short($0, now: model.today) }.joined(separator: " · ")) {
+                    todos.setDone(entry.todoID, !entry.isDone)
+                }
+                // A long press, so sideways stays the day's step.
+                .contextMenu { menu(entry, in: home) }
+            }
         }
-            .listRowInsets(EdgeInsets(top: 0, leading: Metrics.spaceXl, bottom: 0, trailing: Metrics.spaceXl))
-            .listRowBackground(Color.paper)
-            .listRowSeparatorTint(.shadeSoft)
-            // A long press, so sideways stays the day's step.
-            .contextMenu {
-                // 색: 없음 and the nine colours, the label's ticked, as in the Mac's right-click menu.
-                Picker("색", selection: Binding { entry.label } set: { todos.setLabel(entry.todoID, $0) }) {
-                    Text("없음").tag(Palette?.none)
-                    ForEach(Palette.allCases, id: \.self) { palette in
-                        Label {
-                            Text(palette.name)
-                        } icon: {
-                            // A menu draws its icons in one colour unless the image keeps its own.
-                            Image(uiImage: UIImage(systemName: "square.fill")!.withTintColor(UIColor(palette.ink), renderingMode: .alwaysOriginal))
-                        }
-                        .tag(Optional(palette))
+        .listRowInsets(EdgeInsets(top: 0, leading: Metrics.spaceXl, bottom: 0, trailing: Metrics.spaceXl))
+        .listRowBackground(Color.paper)
+        .listRowSeparatorTint(.shadeSoft)
+    }
+
+    /// The Mac's right-click menu: 이름 고치기 · 색 › · 넘기기 › · 지우기 (for a linked row, 이 칸에서 빼기).
+    @ViewBuilder
+    private func menu(_ entry: TodoEntry, in home: Period) -> some View {
+        Button("이름 고치기") { startRenaming(entry) }
+        // 색: 없음 and the nine colours, the label's ticked, as in the Mac's right-click menu.
+        Picker("색", selection: Binding { entry.label } set: { todos.setLabel(entry.todoID, $0) }) {
+            Text("없음").tag(Palette?.none)
+            ForEach(Palette.allCases, id: \.self) { palette in
+                Label {
+                    Text(palette.name)
+                } icon: {
+                    // A menu draws its icons in one colour unless the image keeps its own.
+                    Image(uiImage: UIImage(systemName: "square.fill")!.withTintColor(UIColor(palette.ink), renderingMode: .alwaysOriginal))
+                }
+                .tag(Optional(palette))
+            }
+        }
+        .pickerStyle(.menu)
+        let groups = TodoNames.passTargets(from: home)
+        Menu("넘기기") {
+            ForEach(groups.indices, id: \.self) { index in
+                ForEach(groups[index]) { target in
+                    Button { todos.pass(entry, to: target.period) } label: {
+                        Text(target.name)
+                        Text(TodoNames.menuDetail(target.period))
                     }
                 }
-                .pickerStyle(.menu)
                 Divider()
-                Button("지우기", role: .destructive) { todos.remove(entry) }
             }
+            Button("다른 날짜…") { passing = (entry, home) }
+        }
+        Divider()
+        Button(entry.isLink ? "이 칸에서 빼기" : "지우기", role: .destructive) { todos.remove(entry) }
+    }
+
+    /// 이름 고치기: the row's title as a field in its place, as on the Mac.
+    private func renameLine(_ entry: TodoEntry) -> some View {
+        HStack(spacing: TodoRow.gap) {
+            CheckBox(isOn: entry.isDone, size: 16).frame(width: TodoRow.boxWidth)
+            TextField("", text: $editTitle)
+                .font(.system(size: 14))
+                .focused($isRenaming)
+                .submitLabel(.done)
+                .onSubmit { isRenaming = false }
+        }
+        .frame(minHeight: 40)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { fieldFrame = $0 }
+    }
+
+    private func startRenaming(_ entry: TodoEntry) {
+        focus = nil
+        editTitle = entry.title
+        renaming = entry
+        // After the menu has gone and the field is on screen.
+        Task { isRenaming = true }
+    }
+
+    /// A blank name leaves the ToDo as it was (`Todos.rename`), as on the Mac.
+    private func finishRenaming() {
+        guard let entry = renaming else { return }
+        todos.rename(entry.todoID, to: editTitle)
+        renaming = nil
     }
 
     /// The group's last line, as on the Mac: + in the box's column and "할 일 추가", the field once pressed.
@@ -361,6 +429,54 @@ private struct TodoImportSheet: View {
             memos.todos.link(item.id, to: period)
         }
         memos.todos.bring(lines.filter { picked.contains(lineKey($0)) }, to: period, rewrite: memos.rewrite(note:_:))
+        dismiss()
+    }
+}
+
+/// 넘기기 › 다른 날짜…, as on the Mac (`DayPop`): a day, then that day, its week or its month.
+private struct TodoPassSheet: View {
+    let entry: TodoEntry
+    let model: PhoneModel
+    let todos: TodoBook
+    @Environment(\.dismiss) private var dismiss
+    @State private var day: Date
+
+    init(entry: TodoEntry, from: Period, model: PhoneModel, todos: TodoBook) {
+        self.entry = entry
+        self.model = model
+        self.todos = todos
+        _day = State(initialValue: from.calendar.date(byAdding: .day, value: 1, to: from.start) ?? from.start)
+    }
+
+    var body: some View {
+        VStack(spacing: Metrics.spaceM) {
+            HStack {
+                Button("취소") { dismiss() }.buttonStyle(DrawnButtonStyle(.plain))
+                Spacer()
+                Text("넘기기").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button("\(model.calendar.component(.day, from: day))일로") { finish(.day) }.buttonStyle(DrawnButtonStyle(.primary))
+            }
+            InkDatePicker(selection: $day, calendar: model.calendar, today: model.today, takesFocus: false, commitsOnClick: false)
+            HStack {
+                Button("그 주로") { finish(.week) }.buttonStyle(DrawnButtonStyle())
+                Button("그 달로") { finish(.month) }.buttonStyle(DrawnButtonStyle())
+                Spacer()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Metrics.spaceXl)
+        .padding(.top, Metrics.spaceL)
+        .foregroundStyle(.ink)
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color.paper)
+        .presentationCornerRadius(0)
+        .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.lineSpine) }
+    }
+
+    private func finish(_ scope: PeriodScope) {
+        todos.pass(entry, to: Period(containing: day, scope: scope, calendar: model.calendar))
         dismiss()
     }
 }

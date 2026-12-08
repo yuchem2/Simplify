@@ -125,4 +125,67 @@ public enum MemoMath {
         }
         return found
     }
+
+    // MARK: The phone's 수식 sheet
+
+    /// LaTeX as a formula holds it: on one line, without spaces at its ends.
+    public static func oneLine(_ latex: String) -> String {
+        latex.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    }
+
+    /// 수식 넣기 at `caret` (UTF-16). In the text: `latex` as formula letters there, with the
+    /// letters' look `typing`, as the Mac's ⌥⌘E types them. `display`: a `$$ ` line of its own,
+    /// on the caret's line when it is empty or a new line under it, and a plain line after it for
+    /// the caret. Returns the caret after it; nil for an empty formula.
+    public static func insert(_ latex: String, display: Bool, in text: inout AttributedString, at caret: Int,
+                              typing: AttributeContainer = AttributeContainer()) -> Int? {
+        let latex = oneLine(latex)
+        let string = String(text.characters) as NSString
+        let caret = min(max(0, caret), string.length)
+        guard !latex.isEmpty else { return nil }
+        if !display {
+            var values = typing
+            values[MemoAttributes.Math.self] = true
+            guard let at = Range(NSRange(location: caret, length: 0), in: text) else { return nil }
+            text.replaceSubrange(at, with: AttributedString(latex, attributes: values))
+            return caret + (latex as NSString).length
+        }
+        let line = MemoLists.lineContent(of: string.lineRange(for: NSRange(location: caret, length: 0)), in: string)
+        let at = line.length == 0 ? line.location : NSMaxRange(line)
+        var piece = (line.length == 0 ? "" : "\n") + displayMark + latex
+        // The line break after it: one added, or the one already there.
+        let breakFollows = at < string.length
+        if !breakFollows { piece += "\n" }
+        guard let place = Range(NSRange(location: at, length: 0), in: text) else { return nil }
+        text.replaceSubrange(place, with: AttributedString(piece))
+        return at + (piece as NSString).length + (breakFollows ? 1 : 0)
+    }
+
+    /// 수식 고치기 on `formula` (as `formulas(in:paragraph:)` finds it in the memo's letters): its
+    /// LaTeX becomes `latex`, in its first letter's look; an empty `latex` takes it away, a formula
+    /// line with its line break. Returns the caret after it; nil when the letters there are no
+    /// longer that formula.
+    public static func replace(_ formula: StoredFormula, with latex: String, in text: inout AttributedString) -> Int? {
+        let letters = MemoNSText.make(text)
+        let string = letters.string as NSString
+        guard NSMaxRange(formula.letters) <= string.length,
+              formulas(in: letters, paragraph: string.paragraphRange(for: formula.letters)).contains(formula),
+              let range = Range(formula.latex, in: text), let whole = Range(formula.letters, in: text) else { return nil }
+        let latex = oneLine(latex)
+        guard latex.isEmpty else {
+            let look = text.runs[range.lowerBound].attributes
+            text.replaceSubrange(range, with: AttributedString(latex, attributes: look))
+            return formula.latex.location + (latex as NSString).length
+        }
+        guard formula.isDisplay else {
+            text.removeSubrange(whole)
+            return formula.letters.location
+        }
+        // The formula line goes with its line break: the one after it, or the one before the last line.
+        var gone = formula.letters
+        if NSMaxRange(gone) < string.length { gone.length += 1 } else if gone.location > 0 { gone.location -= 1; gone.length += 1 }
+        guard let line = Range(gone, in: text) else { return nil }
+        text.removeSubrange(line)
+        return gone.location
+    }
 }

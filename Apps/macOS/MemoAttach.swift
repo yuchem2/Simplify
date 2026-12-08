@@ -239,58 +239,20 @@ extension MemoDraft {
     func insertAttachments(_ refs: [MemoAttachments.Ref], at offset: Int? = nil) {
         guard !refs.isEmpty, !isUnreadable else { return }
         let characters = text.characters
-        var at = min(offset ?? selectedRanges.first.map { characters.distance(from: characters.startIndex, to: $0.lowerBound) } ?? characters.count,
-                     characters.count)
-        // Out of a table: past the end of its last row.
-        var index = characters.index(characters.startIndex, offsetBy: at)
-        if let table = tableID(atLineOf: index) {
-            while index < characters.endIndex {
-                while index < characters.endIndex, !characters[index].isNewline { index = characters.index(after: index) }
-                guard index < characters.endIndex else { break }
-                let next = characters.index(after: index)
-                guard tableID(atLineOf: next) == table, next < characters.endIndex, !characters[next].isNewline else { break }
-                index = next
-            }
-            at = characters.distance(from: characters.startIndex, to: index)
-        }
-        index = characters.index(characters.startIndex, offsetBy: at)
-        var piece = AttributedString()
-        if index > characters.startIndex, !characters[characters.index(before: index)].isNewline { piece += AttributedString("\n") }
-        for (number, ref) in refs.enumerated() {
-            if number > 0 { piece += AttributedString("\n") }
-            var mark = AttributeContainer()
-            mark[MemoAttributes.Attachment.self] = ref.value
-            piece += AttributedString(String(MemoAttachments.placeholder), attributes: mark)
-        }
-        // A line break after, so the caret starts a plain line under the last one: one added, or
-        // the one already there.
-        let breakFollows = index < characters.endIndex && characters[index].isNewline
-        if !breakFollows { piece += AttributedString("\n") }
-        let length = piece.characters.count + (breakFollows ? 1 : 0)
-        text.transform(updating: &selection) { $0.insert(piece, at: $0.characters.index($0.startIndex, offsetBy: at)) }
-        let caret = text.characters.index(text.startIndex, offsetBy: min(at + length, text.characters.count))
+        let wanted = min(offset ?? selectedRanges.first.map { characters.distance(from: characters.startIndex, to: $0.lowerBound) } ?? characters.count,
+                         characters.count)
+        let made = MemoAttachments.insertion(of: refs, in: text, at: wanted)
+        text.transform(updating: &selection) { $0.insert(made.piece, at: $0.characters.index($0.startIndex, offsetBy: made.at)) }
+        let caret = text.characters.index(text.startIndex, offsetBy: min(made.caret, text.characters.count))
         selection = AttributedTextSelection(insertionPoint: caret, typingAttributes: AttributeContainer())
         focusRequest += 1
-    }
-
-    private func tableID(atLineOf index: AttributedString.Index) -> String? {
-        let characters = text.characters
-        var line = index
-        while line > characters.startIndex, !characters[characters.index(before: line)].isNewline { line = characters.index(before: line) }
-        guard line < characters.endIndex, !characters[line].isNewline else { return nil }
-        return text.runs[line][MemoAttributes.Table.self]
     }
 
     /// 첨부 지우기: the attachment's letter goes, with its line when nothing else is on it. The
     /// file is cleared away later, once no memo uses it (undo can bring the letter back).
     func removeAttachment(_ range: Range<AttributedString.Index>) {
-        let characters = text.characters
-        var range = range
-        let startsLine = range.lowerBound == characters.startIndex || characters[characters.index(before: range.lowerBound)].isNewline
-        if startsLine, range.upperBound < characters.endIndex, characters[range.upperBound].isNewline {
-            range = range.lowerBound..<characters.index(after: range.upperBound)
-        }
-        let start = characters.distance(from: characters.startIndex, to: range.lowerBound)
+        let range = MemoAttachments.removal(of: range, in: text)
+        let start = text.characters.distance(from: text.characters.startIndex, to: range.lowerBound)
         text.transform(updating: &selection) { $0.removeSubrange(range) }
         selection = AttributedTextSelection(insertionPoint: text.characters.index(text.startIndex, offsetBy: min(start, text.characters.count)),
                                             typingAttributes: AttributeContainer())

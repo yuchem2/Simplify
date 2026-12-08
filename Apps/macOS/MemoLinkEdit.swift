@@ -26,16 +26,12 @@ enum MemoLinkEdit {
 
     /// The link a letter belongs to, all of it (over the runs other formatting splits it into).
     static func link(in text: NSAttributedString, at location: Int) -> (range: NSRange, address: String)? {
-        guard location >= 0, location < text.length else { return nil }
-        var range = NSRange()
-        guard let value = text.attribute(key, at: location, longestEffectiveRange: &range, in: NSRange(location: 0, length: text.length)) as? String,
-              let address = MemoLinks.stored(value) else { return nil }
-        return (range, address)
+        MemoLinks.link(in: text, at: location)
     }
 
     /// The link a caret stands in or at the end of.
     static func link(in text: NSAttributedString, caret: Int) -> (range: NSRange, address: String)? {
-        link(in: text, at: caret) ?? link(in: text, at: caret - 1)
+        MemoLinks.link(in: text, caret: caret)
     }
 
     /// Every link in `range` of rich text from elsewhere (`.link`, a URL or a string) or of the
@@ -57,34 +53,17 @@ enum MemoLinkEdit {
 
     /// The memo's own links in `range` (its `key` alone, so a long memo is looked through quickly).
     static func memoLinks(in text: NSAttributedString, range: NSRange) -> [(range: NSRange, address: String)] {
-        var found: [(range: NSRange, address: String)] = []
-        text.enumerateAttribute(key, in: range) { value, part, _ in
-            guard let value = value as? String, let address = MemoLinks.stored(value) else { return }
-            if let last = found.last, last.address == address, NSMaxRange(last.range) == part.location {
-                found[found.count - 1].range.length += part.length
-            } else {
-                found.append((part, address))
-            }
-        }
-        return found
+        MemoLinks.memoLinks(in: text, range: range)
     }
 
     /// The parts of `range` a link may cover: its letters between line breaks and table tabs.
     static func carried(_ range: NSRange, in string: NSString) -> [NSRange] {
-        var parts: [NSRange] = []
-        var start = range.location
-        for index in range.location...NSMaxRange(range) {
-            let ends = index == NSMaxRange(range) || [0x0A, 0x0D, 0x09, 0x2028, 0x2029].contains(string.character(at: index))
-            guard ends else { continue }
-            if index > start { parts.append(NSRange(location: start, length: index - start)) }
-            start = index + 1
-        }
-        return parts
+        MemoLinks.carried(range, in: string)
     }
 
     /// Letters a link may be put on as one: within one line and one table cell, no attached file.
     static func canTake(_ letters: String) -> Bool {
-        !letters.isEmpty && !letters.contains(where: { $0.isNewline || $0 == "\t" || $0 == MemoAttachments.placeholder })
+        MemoLinks.canTake(letters)
     }
 
     // MARK: Changing

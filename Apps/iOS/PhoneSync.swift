@@ -6,7 +6,8 @@ import UIKit
 
 /// 설정 › 메모·할 일 동기화 on the phone: the same `DiarySync` (format 3) as the Mac's `DeviceSync`,
 /// through an iCloud Drive folder picked with the document picker and kept as a security-scoped
-/// bookmark. Attached files are not synced from the phone yet; memos show them by name.
+/// bookmark. Attached files go through the same folder's `Attachments` (`AttachmentSync`), in the
+/// Mac's order.
 @MainActor
 @Observable
 final class PhoneSync {
@@ -44,6 +45,9 @@ final class PhoneSync {
     @ObservationIgnored private var waitingPull = false
     @ObservationIgnored private var waitingPush = false
     @ObservationIgnored private var observer: NSObjectProtocol?
+    /// The launch's sweep of unused attachments waits for the first pull, so a memo another
+    /// device changed meanwhile counts.
+    @ObservationIgnored private var sweepsAfterPull = false
 
     /// The Mac's keys, in this phone's own App Group.
     static let bookmarkKey = "syncFolderBookmark"
@@ -66,6 +70,8 @@ final class PhoneSync {
         lastSyncedAt = DiarySync.lastSyncedAt(in: defaults)
         folderName = defaults.string(forKey: Self.folderNameKey)
         openSavedFolder()
+        // Attachments an earlier run left unused: cleared now, or after the first pull when syncing.
+        if engine == nil { memos.sweepAttachments() } else { sweepsAfterPull = true }
     }
 
     // MARK: The folder
@@ -96,6 +102,7 @@ final class PhoneSync {
         defaults.removeObject(forKey: Self.bookmarkKey)
         defaults.removeObject(forKey: Self.folderNameKey)
         DiarySync.forget(in: defaults)
+        memos.attachmentsSynced(waiting: [], changed: [])
         folderName = nil
         lastSyncedAt = nil
         problem = nil
@@ -194,10 +201,18 @@ final class PhoneSync {
         isBusy = true
         isSyncing = true
         do {
+            // Attached files go up before the memos that use them, and come down after.
+            await syncAttachments(engine, uploadsOnly: pull)
             if pull {
                 let applied = try await engine.sync(force: force, prepare: { [weak self] in self?.prepare() ?? false },
                                                     took: { [weak self] in self?.take($0) })
                 if applied == nil { folderChanged() }
+                // Files left unused in an earlier run are cleared once this one has the others' memos.
+                if sweepsAfterPull, applied != nil {
+                    sweepsAfterPull = false
+                    memos.sweepAttachments()
+                }
+                await syncAttachments(engine)
             } else {
                 try await engine.push()
             }
@@ -221,6 +236,25 @@ final class PhoneSync {
         }
     }
 
+    /// One pass over `Simplify Sync/Attachments` (`AttachmentSync`) for the files the stored memos
+    /// use, inside the folder's security scope. Nothing when a memo cannot be read, as nothing is
+    /// then known to be unused.
+    private func syncAttachments(_ engine: DiarySync, uploadsOnly: Bool = false) async {
+        guard let referenced = memos.attachmentsInUse() else { return }
+        let store = memos.attachmentStore, folder = engine.folder
+        do {
+            let report = try await Task.detached {
+                try AttachmentSync.pass(store: store, syncFolder: folder, referenced: referenced, uploadsOnly: uploadsOnly)
+            }.value
+            // Before the others' memos are read, nothing is known to be on its way yet.
+            if uploadsOnly { return }
+            guard self.engine === engine else { return }
+            memos.attachmentsSynced(waiting: report.waiting, changed: report.changed)
+        } catch {
+            Self.log.error("Attachment sync failed: \(String(describing: error), privacy: .private)")
+        }
+    }
+
     /// Letters typed a moment ago are saved first, so they take part. Not while a syllable is being
     /// composed, which saving would break up: the pass is put off and tried again (`run`).
     private func prepare() -> Bool {
@@ -232,6 +266,7 @@ final class PhoneSync {
     private func take(_ applied: SyncRecords.Applied) {
         guard !applied.isEmpty else { return }
         if !applied.notes.isEmpty || applied.todosChanged { memos.readAfresh(notes: applied.notes) }
+        if !applied.notes.isEmpty { memos.sweepAttachments() }
         if !applied.settings.isEmpty {
             model.takeSyncedSettings()
             calendars.takeSyncedSettings()

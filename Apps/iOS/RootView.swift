@@ -138,12 +138,16 @@ struct StepTitle: View {
     var body: some View {
         HStack(spacing: 0) {
             arrow("‹", label: previous) { step(-1) }
-            HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceXs) {
+            // Where 오늘 and the segment leave no room (a week on a 6.1" phone), the small span goes
+            // first; a title that ran on would widen the whole page past the screen.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceXs) {
+                    Text(main).font(.display(22)).monospacedDigit()
+                    Text(small).font(.system(size: 13)).foregroundStyle(.inkSoft).monospacedDigit()
+                }
                 Text(main).font(.display(22)).monospacedDigit()
-                Text(small).font(.system(size: 13)).foregroundStyle(.inkSoft).monospacedDigit()
             }
             .lineLimit(1)
-            .fixedSize()
             .accessibilityElement(children: .combine)
             arrow("›", label: next) { step(1) }
         }
