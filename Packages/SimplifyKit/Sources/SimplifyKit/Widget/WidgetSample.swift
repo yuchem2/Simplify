@@ -41,7 +41,7 @@ public extension WidgetData {
             .init(kind: .plain, time: "08:30", text: "출근길에 견적서 금액 다시 확인"),
             .init(kind: .todo(isDone: false), time: nil, text: "견적서 보내기"),
             .init(kind: .heading, time: nil, text: "디자인 리뷰"),
-            .init(kind: .plain, time: "14:00", text: "아이폰은 아래 탭 + 밀어서 넘기기로"),
+            .init(kind: .plain, time: "14:00", text: "아이폰은 아래 탭으로 넘기기로"),
         ], more: 4)
         return WidgetData(state: .ready, events: events, todos: [key: todos], memos: [key: memo])
     }

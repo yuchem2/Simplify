@@ -2,8 +2,8 @@ import SwiftUI
 import SimplifyKit
 
 /// 달력: the month grid with the picked day's events under it, or the week as seven day strips
-/// (docs/MOBILE_SCREENS.md §1.1). The month turns by a swipe on the grid (sideways or up and
-/// down) and by ‹ ›.
+/// (docs/MOBILE_SCREENS.md §1.1). ‹ › or a sideways swipe turns the month (the week in 주); a swipe
+/// up folds the month to small cells and a long list, a pull down opens it again.
 struct CalendarPage: View {
     @Bindable var model: PhoneModel
     @Bindable var calendars: CalendarController
@@ -15,17 +15,48 @@ struct CalendarPage: View {
             header
             switch model.calendarMode {
             case .month:
-                MonthGridView(model: model, calendars: calendars, todos: memos.todos)
-                DaySection(model: model, calendars: calendars, memos: memos) { open($0) }
+                // The grid takes what the picked day's list leaves: its weeks share the height down
+                // to `DaySection.minHeight`, never under `MonthGridView.minCellHeight` a week.
+                // Folded, the cells keep that minimum and the list takes the rest.
+                GeometryReader { proxy in
+                    let weeks = CGFloat(model.grid.weeks.count)
+                    let free = proxy.size.height - MonthGridView.chrome - DaySection.minHeight
+                    let folded = model.isMonthFolded
+                    let cell = folded ? MonthGridView.minCellHeight
+                        : max(MonthGridView.minCellHeight, (free / weeks - Metrics.line).rounded(.down))
+                    VStack(spacing: 0) {
+                        MonthGridView(model: model, calendars: calendars, memos: memos, cellHeight: cell, folded: folded)
+                        DaySection(model: model, calendars: calendars, memos: memos) { open($0) }
+                    }
+                    .contentShape(Rectangle())
+                    // Up and down folds and opens; mostly sideways turns the month, without the
+                    // height animation. Folded, only a drag from the grid opens: in the list it
+                    // scrolls, and opens from its top (`DaySection`).
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 20).onEnded { value in
+                            if let steps = SwipeStep.of(value.translation) { model.turnMonth(by: steps); return }
+                            let dx = value.translation.width, dy = value.translation.height
+                            guard abs(dy) > 50, abs(dy) > abs(dx) else { return }
+                            let onGrid = value.startLocation.y < MonthGridView.chrome + weeks * (cell + Metrics.line)
+                            if dy < 0, !folded {
+                                withAnimation(.easeOut(duration: Metrics.motionPanel)) { model.isMonthFolded = true }
+                            } else if dy > 0, folded, onGrid {
+                                withAnimation(.easeOut(duration: Metrics.motionPanel)) { model.isMonthFolded = false }
+                            }
+                        }
+                    )
+                }
             case .week:
                 Spine()
                 WeekList(model: model, calendars: calendars, todos: memos.todos)
+                    .stepSwipe { model.turnWeek(by: $0) }
+                    .accessibilityAction(named: "지난주") { model.turnWeek(by: -1) }
+                    .accessibilityAction(named: "다음 주") { model.turnWeek(by: 1) }
             }
         }
         .sheet(item: $editor) { item in
             EventSheet(editor: item.model, calendars: calendars, model: model)
         }
-        .onChange(of: editor == nil) { _, closed in model.isSheetOpen = !closed }
         #if DEBUG && targetEnvironment(simulator)
         .task { if PhoneSample.shot == "event" { newEvent() } }
         #endif
@@ -42,6 +73,7 @@ struct CalendarPage: View {
                 StepTitle(main: title.main, small: title.small, previous: "지난주", next: "다음 주") { model.turnWeek(by: $0) }
             }
         } trailing: {
+            TodayButton(model: model).padding(.trailing, -Metrics.spaceXs)
             SegmentedTabs([(PhoneModel.CalendarMode.month, "월"), (.week, "주")], selection: $model.calendarMode)
                 .font(.system(size: 12))
             Button { newEvent() } label: {
@@ -73,15 +105,18 @@ struct CalendarPage: View {
 
 // MARK: - Month grid
 
-/// Seven narrow columns: colour marks, all-day bands and ✓N instead of titles; weekend columns a
-/// step off the paper; today a 3 pt ink bar over its cell; the picked day ringed in ink.
+/// Seven narrow columns, each day listing its event titles as the Mac's month does, in the 10 pt
+/// of the phone's 달력만 widget; weekend columns a step off the paper; today a 3 pt ink bar over
+/// its cell; the picked day ringed in ink.
 private struct MonthGridView: View {
     let model: PhoneModel
     let calendars: CalendarController
-    let todos: TodoBook
-    static let cellHeight: CGFloat = 54
-    /// A finger on the grid; reset by SwiftUI when the gesture ends or is cancelled.
-    @GestureState private var touching = false
+    let memos: PhoneMemos
+    let cellHeight: CGFloat
+    let folded: Bool
+    static let minCellHeight: CGFloat = 54
+    /// The weekday row and the spine under it.
+    static let chrome: CGFloat = 20 + Metrics.lineSpine
 
     var body: some View {
         let grid = model.grid
@@ -99,31 +134,15 @@ private struct MonthGridView: View {
                 HStack(spacing: 0) {
                     ForEach(week, id: \.self) { day in
                         DayCellView(day: day, model: model, calendars: calendars, inMonth: grid.isInMonth(day),
-                                    todoCount: todos.remaining(on: day, calendar: model.calendar))
+                                    hasMemo: memos.has(Period(containing: day, scope: .day, calendar: model.calendar)),
+                                    todoCount: memos.todos.remaining(on: day, calendar: model.calendar), height: cellHeight, folded: folded)
                     }
                 }
-                .frame(height: Self.cellHeight)
+                .frame(height: cellHeight)
                 Rectangle().fill(.ink).frame(height: Metrics.line)
             }
         }
         .padding(.horizontal, Metrics.spaceM)
-        .contentShape(Rectangle())
-        // The grid's own swipe: sideways or up and down turns the month. A finger on it holds the
-        // pages still (`PhoneModel.isTouchingGrid`).
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .updating($touching) { _, touching, _ in touching = true }
-                .onEnded { value in
-                    let dx = value.translation.width, dy = value.translation.height
-                    if abs(dx) > 50, abs(dx) > abs(dy) {
-                        withAnimation(.easeOut(duration: Metrics.motionPanel)) { model.turnMonth(by: dx < 0 ? 1 : -1) }
-                    } else if abs(dy) > 50 {
-                        withAnimation(.easeOut(duration: Metrics.motionPanel)) { model.turnMonth(by: dy < 0 ? 1 : -1) }
-                    }
-                }
-        )
-        .onChange(of: touching) { _, on in model.isTouchingGrid = on }
-        .onDisappear { model.isTouchingGrid = false }
         .accessibilityAction(named: "지난달") { model.turnMonth(by: -1) }
         .accessibilityAction(named: "다음 달") { model.turnMonth(by: 1) }
     }
@@ -134,39 +153,68 @@ private struct DayCellView: View {
     let model: PhoneModel
     let calendars: CalendarController
     let inMonth: Bool
+    let hasMemo: Bool
     let todoCount: Int
+    let height: CGFloat
+    /// The folded month's 54 pt cell: marks and bands for the titles.
+    let folded: Bool
+
+    /// One title line: 10 pt on 12.5 pt, as `PhoneLedgerCell`.
+    static let titleLine: CGFloat = 12.5
 
     var body: some View {
         let slots = calendars.slots[day] ?? []
-        let bands = slots.filter { $0.occurrence.isBand }
-        let timed = slots.filter { !$0.occurrence.isBand }
         let isRed = model.isRedDay(day) || calendars.holidayDays.contains(day)
         let isToday = day == model.today
         let weekday = model.calendar.component(.weekday, from: day)
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: "\(model.calendar.component(.day, from: day))")
-                .font(.system(size: 13, weight: !inMonth ? .regular : isToday ? .bold : .semibold)).monospacedDigit()
-                .foregroundStyle(!inMonth ? Color.inkFaint : isRed ? Color.holiday : Color.ink)
-                .padding(.leading, 2)
-            ForEach(bands.prefix(2), id: \.occurrence.id) { slot in
-                Rectangle().fill(look(slot).ink).frame(height: 5).padding(.horizontal, -3)
+        // Under the 5 pt inset and the 16 pt date line.
+        let fit = WidgetContent.cellFit(count: slots.count, lines: max(0, Int((height - 23) / Self.titleLine)))
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 2) {
+                Text(verbatim: "\(model.calendar.component(.day, from: day))")
+                    .font(.system(size: 13, weight: !inMonth ? .regular : isToday ? .bold : .semibold)).monospacedDigit()
+                    .foregroundStyle(!inMonth ? Color.inkFaint : isRed ? Color.holiday : Color.ink)
+                    .fixedSize()
+                if hasMemo { Glyph(.pencil, size: 9).foregroundStyle(.inkSoft) }
+                Spacer(minLength: 0)
+                if todoCount > 0 {
+                    HStack(spacing: 1) {
+                        Glyph(.check, size: 8, weight: Metrics.lineBox)
+                        Text(verbatim: "\(todoCount)").font(.system(size: 10)).monospacedDigit()
+                    }
+                    .foregroundStyle(.inkSoft)
+                    .fixedSize()
+                }
             }
-            if !timed.isEmpty {
-                HStack(spacing: 3) {
-                    ForEach(timed.prefix(4), id: \.occurrence.id) { slot in
-                        Mark(look(slot).ink, size: 6, outlined: false, shape: look(slot).shape)
+            .frame(height: 16)
+            .padding(.leading, 2)
+            Group {
+                if folded {
+                    let timed = slots.filter { !$0.occurrence.isBand }
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(slots.filter { $0.occurrence.isBand }.prefix(2), id: \.occurrence.id) { slot in
+                            Rectangle().fill(look(slot).ink).frame(height: 5).padding(.horizontal, -3)
+                        }
+                        if !timed.isEmpty {
+                            HStack(spacing: 3) {
+                                ForEach(timed.prefix(4), id: \.occurrence.id) { slot in
+                                    Mark(look(slot).ink, size: 6, outlined: false, shape: look(slot).shape)
+                                }
+                            }
+                            .padding(.leading, 2)
+                        }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(slots.prefix(fit.shown), id: \.occurrence.id) { row($0, weekday: weekday) }
+                        if fit.more > 0 {
+                            Text(verbatim: "+\(fit.more)개 더").font(.system(size: 10)).monospacedDigit().foregroundStyle(.inkSoft)
+                                .lineLimit(1).frame(height: Self.titleLine).padding(.leading, 2)
+                        }
                     }
                 }
-                .padding(.leading, 2)
             }
-            if todoCount > 0 {
-                HStack(spacing: 1) {
-                    Glyph(.check, size: 9, weight: Metrics.lineBox)
-                    Text(verbatim: "\(todoCount)").font(.system(size: 11)).monospacedDigit()
-                }
-                .foregroundStyle(.inkSoft)
-                .padding(.leading, 2)
-            }
+            .opacity(inMonth ? 1 : Metrics.opacityOutOfMonth)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 3)
@@ -184,6 +232,42 @@ private struct DayCellView: View {
         .accessibilityAction { model.select(day) }
     }
 
+    /// As the Mac's month cell: a holiday in red letters; an all-day event a pale band with its
+    /// colour on the left (the title again only where a week starts); else a mark and the title.
+    @ViewBuilder private func row(_ slot: OccurrenceBuilder.Slot, weekday: Int) -> some View {
+        let source = calendars.sources[slot.occurrence.sourceID]
+        let look = look(slot)
+        let done = slot.occurrence.isCompleted
+        let color: Color = done ? .inkSoft : source?.isHoliday == true ? .holiday : .ink
+        let title = Text(slot.occurrence.title).font(.system(size: 10)).tracking(-0.2).foregroundStyle(color)
+            .lineLimit(1).ledgerStrikethrough(done, color: color)
+        if source?.isHoliday == true {
+            title.frame(height: Self.titleLine).padding(.leading, 2)
+        } else if slot.occurrence.isBand, source?.isReminderList != true {
+            let starts = !slot.continuesFromPrevious
+            title.opacity(starts || weekday == model.calendar.firstWeekday ? 1 : 0)
+                .padding(.leading, starts ? 4 : 2)
+                .frame(maxWidth: .infinity, minHeight: Self.titleLine - 1, alignment: .leading)
+                .background(look.tint)
+                .overlay(alignment: .leading) { if starts { Rectangle().fill(look.ink).frame(width: 2) } }
+                // Run to the cell edges where the band goes on.
+                .padding(.leading, starts ? 0 : -3)
+                .padding(.trailing, slot.continuesToNext ? -3 : 0)
+                .padding(.vertical, 0.5)
+        } else {
+            HStack(spacing: 2) {
+                if source?.isReminderList == true {
+                    ReminderMark(look.ink, size: 6, isCompleted: done)
+                } else {
+                    Mark(look.ink, size: 5, outlined: false, shape: look.shape)
+                }
+                title
+            }
+            .frame(height: Self.titleLine)
+            .padding(.leading, 1)
+        }
+    }
+
     private func look(_ slot: OccurrenceBuilder.Slot) -> CalendarLook {
         calendars.sources[slot.occurrence.sourceID]?.look ?? CalendarLook(.blue)
     }
@@ -193,6 +277,7 @@ private struct DayCellView: View {
         var parts = ["\(c.month!)월 \(c.day!)일 \(Calendar.weekdayName(c.weekday!))요일"]
         if day == model.today { parts.append("오늘") }
         if !slots.isEmpty { parts.append("일정 \(slots.count)개") }
+        if hasMemo { parts.append("메모 있음") }
         if todoCount > 0 { parts.append("할 일 \(todoCount)개") }
         return parts.joined(separator: ", ")
     }
@@ -202,6 +287,8 @@ private struct DayCellView: View {
 
 /// Under the grid: the picked day's events, then 메모 n개 · 할 일 a/b, which opens 메모.
 private struct DaySection: View {
+    /// The title line, an event or two and 메모 · 할 일 stay in sight under the grid.
+    static let minHeight: CGFloat = 160
     let model: PhoneModel
     let calendars: CalendarController
     let memos: PhoneMemos
@@ -240,6 +327,14 @@ private struct DaySection: View {
             .padding(.horizontal, Metrics.spaceXl)
             .padding(.top, Metrics.spaceM)
         }
+        // Open, the list holds still so a swipe up on it folds the month; folded, it scrolls, and
+        // a pull down past its top opens the month again.
+        .scrollDisabled(!model.isMonthFolded)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < -50 } action: { _, pulled in
+            if pulled, model.isMonthFolded {
+                withAnimation(.easeOut(duration: Metrics.motionPanel)) { model.isMonthFolded = false }
+            }
+        }
     }
 
     private var summary: some View {
@@ -253,7 +348,7 @@ private struct DaySection: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("메모 \(memos.count(in: day))개 · 할 일 \(entries.count { $0.isDone })/\(entries.count)")
                         .font(.system(size: 14)).monospacedDigit()
-                    Text("왼쪽으로 밀면 이날 메모").font(.system(size: 12)).foregroundStyle(.inkSoft)
+                    Text("누르면 이날 메모로").font(.system(size: 12)).foregroundStyle(.inkSoft)
                 }
                 Spacer()
                 Text("›").font(.system(size: 13)).foregroundStyle(.inkSoft)

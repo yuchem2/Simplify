@@ -20,6 +20,8 @@ struct MemoPage: View {
                     ScopeSegment(model: model)
                 }
             }
+            // Writing, sideways belongs to the letters: picking them, moving the caret.
+            .stepSwipe(isEnabled: !writing) { model.step(by: $0) }
             tabs(period)
             Group {
                 if memos.isUnreadable {
@@ -30,7 +32,7 @@ struct MemoPage: View {
                 } else if writing {
                     editor
                 } else {
-                    MemoReader(text: memos.text, placeholder: placeholder) { writing = true } toggleChip: { memos.toggleChip($0) }
+                    MemoReader(text: memos.text, placeholder: placeholder) { writing = true } toggleChip: { memos.toggleChip($0) } step: { model.step(by: $0) }
                 }
             }
             if writing {
@@ -201,6 +203,11 @@ struct MemoReader: View {
     let placeholder: String
     let startWriting: () -> Void
     let toggleChip: (MemoTodo) -> Void
+    /// A sideways swipe: the period before or after.
+    let step: (Int) -> Void
+    /// The tables on screen, which scroll sideways themselves, by block.
+    @State private var tables: [Int: CGRect] = [:]
+    private nonisolated static let space = "memoReader"
 
     var body: some View {
         ScrollView {
@@ -208,10 +215,13 @@ struct MemoReader: View {
                 if text.characters.isEmpty {
                     Text(placeholder).font(.system(size: 15)).foregroundStyle(.inkFaint)
                 }
-                ForEach(Array(MemoBlocks.of(text).enumerated()), id: \.offset) { _, block in
+                ForEach(Array(MemoBlocks.of(text).enumerated()), id: \.offset) { index, block in
                     switch block {
                     case .line(let line): lineView(line)
-                    case .table(_, let rows): TableBlock(rows: rows)
+                    case .table(_, let rows):
+                        TableBlock(rows: rows)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { tables[index] = $0 }
+                            .onDisappear { tables[index] = nil }
                     case .attachment(let ref): AttachmentCard(ref: ref)
                     }
                 }
@@ -220,8 +230,14 @@ struct MemoReader: View {
             .padding(.vertical, Metrics.spaceM + 2)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .coordinateSpace(.named(Self.space))
         .contentShape(Rectangle())
         .onTapGesture(perform: startWriting)
+        .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .named(Self.space)).onEnded { value in
+            guard !tables.values.contains(where: { $0.contains(value.startLocation) }),
+                  let steps = SwipeStep.of(value.translation) else { return }
+            step(steps)
+        })
         .accessibilityAction(named: "메모 쓰기", startWriting)
     }
 

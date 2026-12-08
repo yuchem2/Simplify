@@ -13,6 +13,7 @@ struct TodoPage: View {
         let period = model.period
         VStack(spacing: 0) {
             PeriodHeader(model: model) { ScopeSegment(model: model) }
+                .stepSwipe { model.step(by: $0) }
             Spine()
             List {
                 section(period, title: sectionTitle(period))
@@ -24,6 +25,7 @@ struct TodoPage: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 40)
+            .stepSwipe { model.step(by: $0) }
             HStack(spacing: Metrics.spaceM) {
                 TextField("", text: $newTitle, prompt: Text("+ \(addLabel) 할 일 추가").foregroundStyle(Color.inkSoft))
                     .font(.system(size: 14))
@@ -64,6 +66,8 @@ struct TodoPage: View {
         Section {
             if entries.isEmpty {
                 Text("할 일이 없어요").font(.system(size: 14)).foregroundStyle(.inkSoft)
+                    // Where a row's title starts, past its box.
+                    .listRowInsets(EdgeInsets(top: 0, leading: Metrics.spaceXl + TodoRow.boxWidth + TodoRow.gap, bottom: 0, trailing: Metrics.spaceXl))
                     .listRowBackground(Color.paper)
                     .listRowSeparator(.hidden)
             }
@@ -72,8 +76,9 @@ struct TodoPage: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: Metrics.spaceXl, bottom: 0, trailing: Metrics.spaceXl))
                     .listRowBackground(Color.paper)
                     .listRowSeparatorTint(.shadeSoft)
-                    .swipeActions {
-                        Button("지우기", role: .destructive) { todos.remove(entry) }.tint(.danger)
+                    // A long press, so sideways stays the period's step.
+                    .contextMenu {
+                        Button("지우기", role: .destructive) { todos.remove(entry) }
                     }
             }
         } header: {
@@ -99,12 +104,14 @@ struct TodoPage: View {
 private struct TodoRow: View {
     let entry: TodoEntry
     let toggle: () -> Void
+    static let boxWidth: CGFloat = 28
+    static let gap: CGFloat = Metrics.spaceM + 2
 
     var body: some View {
-        HStack(spacing: Metrics.spaceM + 2) {
+        HStack(spacing: Self.gap) {
             Button(action: toggle) { CheckBox(isOn: entry.isDone, size: 16) }
                 .buttonStyle(.plain)
-                .frame(width: 28, height: 40)
+                .frame(width: Self.boxWidth, height: 40)
                 .contentShape(Rectangle())
             Text(entry.title).font(.system(size: 14))
                 .foregroundStyle(entry.isDone ? Color.inkSoft : Color.ink)

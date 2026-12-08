@@ -1,15 +1,13 @@
 import SwiftUI
 import SimplifyKit
 
-/// The phone's one screen: 달력 · 메모 · 할 일 as pages that swipe sideways, 설정 by its tab only,
-/// and the tab bar under them (docs/MOBILE_SCREENS.md §1–2).
+/// The phone's one screen: the page the tab bar picked, and the tab bar under it. Pages change by
+/// the tab bar only; a sideways swipe steps the page's own day, week or month (docs/MOBILE_SCREENS.md §1–2).
 struct RootView: View {
     @Bindable var model: PhoneModel
     @Bindable var calendars: CalendarController
     let memos: PhoneMemos
     let sync: PhoneSync
-    /// The page the swipe has reached; kept in step with `model.tab`.
-    @State private var page: PhoneModel.Tab? = .calendar
 
     var body: some View {
         #if DEBUG && targetEnvironment(simulator)
@@ -25,14 +23,15 @@ struct RootView: View {
 
     private var screen: some View {
         VStack(spacing: 0) {
-            ZStack {
-                pager
-                    .opacity(model.tab == .settings ? 0 : 1)
-                    .allowsHitTesting(model.tab != .settings)
-                if model.tab == .settings {
-                    SettingsPage(model: model, calendars: calendars, sync: sync, memos: memos)
+            Group {
+                switch model.tab {
+                case .calendar: CalendarPage(model: model, calendars: calendars, memos: memos)
+                case .memo: MemoPage(model: model, memos: memos)
+                case .todo: TodoPage(model: model, todos: memos.todos)
+                case .settings: SettingsPage(model: model, calendars: calendars, sync: sync, memos: memos)
                 }
             }
+            .frame(maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 WriteFailureToast(calendars: calendars)
             }
@@ -44,16 +43,10 @@ struct RootView: View {
         .foregroundStyle(.ink)
         .environment(\.showsPalettePatterns, model.showsPatterns)
         .onChange(of: model.tab) { _, tab in
-            if PhoneModel.Tab.pages.contains(tab), page != tab {
-                withAnimation(.easeOut(duration: Metrics.motionPanel)) { page = tab }
-            }
             if tab != .memo { memos.flush() }
         }
         // A ToDo ticked, renamed or gone (here, a widget, another device): the open memo's chips follow, as on the Mac.
         .onChange(of: memos.todos.revision) { memos.refreshChips() }
-        .onChange(of: page) { _, page in
-            if let page, model.tab != .settings, model.tab != page { model.tab = page }
-        }
         .onChange(of: model.month) { _, _ in
             calendars.show(days: model.grid.weeks.flatMap { $0 }, calendar: model.calendar)
         }
@@ -65,31 +58,6 @@ struct RootView: View {
                 .presentationDetents([.medium])
                 .presentationBackground(Color.paper)
         }
-    }
-
-    /// The three pages side by side, one screen wide each, snapping to a page.
-    private var pager: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(PhoneModel.Tab.pages, id: \.self) { tab in
-                    Group {
-                        switch tab {
-                        case .calendar: CalendarPage(model: model, calendars: calendars, memos: memos)
-                        case .memo: MemoPage(model: model, memos: memos)
-                        default: TodoPage(model: model, todos: memos.todos)
-                        }
-                    }
-                    .containerRelativeFrame(.horizontal)
-                    .id(tab)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $page)
-        .scrollIndicators(.hidden)
-        // Writing a memo, a finger on the month grid, or a sheet: the pages hold still.
-        .scrollDisabled(model.pausesPaging)
     }
 }
 
@@ -193,6 +161,25 @@ struct StepTitle: View {
     }
 }
 
+extension View {
+    /// A sideways drag steps what the page shows: to the left the next, to the right the previous.
+    /// Simultaneous, so the scroll view under it keeps scrolling up and down.
+    func stepSwipe(isEnabled: Bool = true, _ step: @escaping (Int) -> Void) -> some View {
+        simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+            if let steps = SwipeStep.of(value.translation) { step(steps) }
+        }, isEnabled: isEnabled)
+    }
+}
+
+enum SwipeStep {
+    /// Judged on letting go: past 50 pt and more sideways than up or down, +1 to the left, -1 to the right.
+    static func of(_ translation: CGSize) -> Int? {
+        let dx = translation.width
+        guard abs(dx) > 50, abs(dx) > abs(translation.height) else { return nil }
+        return dx < 0 ? 1 : -1
+    }
+}
+
 /// The header row over a page: what moves on the left, the page's controls on the right.
 struct PageHeader<Leading: View, Trailing: View>: View {
     @ViewBuilder var leading: Leading
@@ -223,8 +210,24 @@ struct ScopeSegment: View {
 
     var body: some View {
         // Day, week, month: the picked day need not be today.
-        SegmentedTabs([(PeriodScope.day, "하루"), (.week, "주"), (.month, "달")], selection: $model.scope)
-            .font(.system(size: 12))
+        HStack(spacing: Metrics.spaceXs) {
+            TodayButton(model: model)
+            SegmentedTabs([(PeriodScope.day, model.selectedDay == model.today ? "오늘" : "하루"), (.week, "주"), (.month, "달")], selection: $model.scope)
+                .font(.system(size: 12))
+        }
+    }
+}
+
+/// 오늘 as one more square segment just before the header's segments, while the picked day is another.
+struct TodayButton: View {
+    let model: PhoneModel
+
+    var body: some View {
+        if model.selectedDay != model.today {
+            // Never shown as chosen; picking it goes back to today.
+            SegmentedTabs([(true, "오늘")], selection: Binding(get: { false }, set: { _ in model.goToToday() }))
+                .font(.system(size: 12))
+        }
     }
 }
 

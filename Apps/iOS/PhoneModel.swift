@@ -3,7 +3,7 @@ import Observation
 import SimplifyKit
 
 /// What the phone is looking at: the tab, the picked day 달력, 메모 and 할 일 share, the period
-/// scope 메모 and 할 일 share, and what pauses the page swipe (docs/MOBILE_SCREENS.md §2).
+/// scope 메모 and 할 일 share (docs/MOBILE_SCREENS.md §2).
 @MainActor
 @Observable
 final class PhoneModel {
@@ -18,9 +18,6 @@ final class PhoneModel {
             case .settings: "설정"
             }
         }
-
-        /// The three pages that swipe; 설정 opens from its tab only.
-        static let pages: [Tab] = [.calendar, .memo, .todo]
     }
 
     enum CalendarMode: String, Hashable {
@@ -43,15 +40,11 @@ final class PhoneModel {
     }
     /// A memo is being written (the keyboard is up).
     var isEditingMemo = false
-    /// A finger is on the month grid, whose sideways swipe turns the month instead.
-    var isTouchingGrid = false
-    /// The event sheet or another sheet is up.
-    var isSheetOpen = false
+    /// The month folded by a swipe up: small cells and a long list of the picked day. Kept while
+    /// the app runs; it opens on the large grid.
+    var isMonthFolded = false
     /// A memo a link asked for, opened by the memo page once it shows that period.
     var requestedNote: UUID?
-
-    /// The page swipe waits while any of these holds.
-    var pausesPaging: Bool { isEditingMemo || isTouchingGrid || isSheetOpen }
 
     init(calendar: Calendar = .simplify, now: Date = .now) {
         self.calendar = calendar
@@ -64,7 +57,7 @@ final class PhoneModel {
     var period: Period { Period(containing: selectedDay, scope: scope, calendar: calendar) }
     var grid: MonthGrid { MonthGrid(month: month.start, calendar: calendar) }
     var shownWeek: Period { Period(containing: selectedDay, scope: .week, calendar: calendar) }
-    /// The period holds today: the segments say 오늘 · 이번 주 · 이번 달, otherwise 하루 · 주 · 달.
+    /// The period holds today: titles and the add line say 오늘 · 이번 주 · 이번 달.
     var holdsToday: Bool { period.contains(today) }
 
     func select(_ day: Date) {
@@ -77,7 +70,7 @@ final class PhoneModel {
         select(DayFollow.step(selectedDay, scope: scope, by: steps, calendar: calendar))
     }
 
-    /// A month on the grid (‹ ›, a swipe on it); the picked day keeps its number where it can.
+    /// A month on the grid (‹ ›); the picked day keeps its number where it can.
     func turnMonth(by months: Int) {
         select(DayFollow.step(selectedDay, scope: .month, by: months, calendar: calendar))
     }

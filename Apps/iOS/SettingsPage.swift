@@ -47,7 +47,9 @@ struct SettingsPage: View {
         }
         .sheet(isPresented: $addingICloud) { ICloudSheet(calendars: calendars) }
         .sheet(item: $shownAccount) { account in AccountSheet(account: account, calendars: calendars) }
-        .onChange(of: addingICloud || shownAccount != nil) { _, open in model.isSheetOpen = open }
+        #if DEBUG && targetEnvironment(simulator)
+        .task { if PhoneSample.shot == "icloud" { addingICloud = true } }
+        #endif
     }
 
     // MARK: Accounts
@@ -264,6 +266,7 @@ private struct AccountSheet: View {
 private struct ICloudSheet: View {
     let calendars: CalendarController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var appleID = ""
     @State private var password = ""
 
@@ -283,19 +286,41 @@ private struct ICloudSheet: View {
                 .buttonStyle(DrawnButtonStyle(.primary))
                 .disabled(appleID.isEmpty || password.isEmpty || calendars.addState == .signingIn)
             }
-            TextField("Apple ID", text: $appleID).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never)
-                .padding(Metrics.spaceM).overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))
-            SecureField("앱 전용 암호", text: $password)
-                .padding(Metrics.spaceM).overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))
-            Text("Apple ID 암호가 아니라 account.apple.com에서 만든 앱 전용 암호를 넣어 주세요.")
-                .font(.system(size: 12)).foregroundStyle(.inkSoft)
-            if case .failed(let message) = calendars.addState { NoticeBar(message) }
-            Spacer()
+            // The Mac's guide (SettingsModal `iCloudForm`), scrolling under the bar above.
+            ScrollView {
+                VStack(alignment: .leading, spacing: Metrics.spaceL) {
+                    Text("iCloud 캘린더 일정을 이 iPhone으로 가져와요. Apple ID 암호 대신, 이 앱에만 쓰는 앱 전용 암호로 연결해요.")
+                    VStack(alignment: .leading, spacing: Metrics.spaceXs) {
+                        Text("앱 전용 암호 만들기").fontWeight(.semibold)
+                        HStack(spacing: Metrics.spaceM) {
+                            Text("1. account.apple.com에 로그인해요.")
+                            Button("열기") { openURL(URL(string: "https://account.apple.com/account/manage")!) }
+                                .buttonStyle(DrawnButtonStyle(.text))
+                        }
+                        Text("2. 로그인 및 보안 › 앱 전용 암호에서 새 암호를 만들어요. 이름은 \"Simplify\"면 돼요.")
+                        Text("3. 나온 암호를 아래에 붙여 넣어요.")
+                        Text("이중 인증을 켠 계정에서만 앱 전용 암호를 만들 수 있어요.")
+                            .font(.system(size: 12)).foregroundStyle(.inkSoft)
+                            .padding(.top, Metrics.spaceXxs)
+                    }
+                    TextField("name@icloud.com", text: $appleID).textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never)
+                        .padding(Metrics.spaceM).overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))
+                        .accessibilityLabel("Apple ID")
+                    SecureField("abcd-efgh-ijkl-mnop", text: $password)
+                        .padding(Metrics.spaceM).overlay(Rectangle().strokeBorder(.ink, lineWidth: Metrics.line))
+                        .accessibilityLabel("앱 전용 암호")
+                    // `KeychainCredentialStore` keeps it out of iCloud Keychain (not synchronizable).
+                    Text("암호는 이 iPhone의 키체인에만 저장해요.").font(.system(size: 12)).foregroundStyle(.inkSoft)
+                    if case .failed(let message) = calendars.addState { NoticeBar(message) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .font(.system(size: 15))
         .padding(Metrics.spaceXl)
         .foregroundStyle(.ink)
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
         .presentationBackground(Color.paper)
     }
 }

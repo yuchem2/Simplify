@@ -9,7 +9,7 @@ import SimplifyKit
 /// calendar cache and accounts are not touched.
 enum PhoneSample {
     static var isOn: Bool { ProcessInfo.processInfo.environment["SIMPLIFY_SAMPLE"] != nil }
-    /// Which screen a screenshot run opens: `memo`, `todo`, `week`, `settings`, `event`, `write`.
+    /// Which screen a screenshot run opens: `memo`, `todo`, `week`, `folded`, `settings`, `icloud`, `event`, `write`.
     static var shot: String? { ProcessInfo.processInfo.environment["SIMPLIFY_SHOT"] }
 
     @MainActor static func open(_ model: PhoneModel) {
@@ -17,7 +17,8 @@ enum PhoneSample {
         case "memo", "write", "switch", "typing": model.tab = .memo
         case "todo": model.tab = .todo
         case "week": model.calendarMode = .week
-        case "settings": model.tab = .settings
+        case "folded": model.calendarMode = .month; model.isMonthFolded = true
+        case "settings", "icloud": model.tab = .settings
         default: model.calendarMode = .month
         }
     }
@@ -99,9 +100,9 @@ enum PhoneSample {
         var heading = AttributedString("디자인 리뷰")
         heading[MemoAttributes.Paragraph.self] = .heading
         memo += heading + AttributedString("\n12.07 14:00 아이폰은 ")
-        var bold = AttributedString("아래 탭 + 밀어서 넘기기")
+        var bold = AttributedString("아래 탭으로 넘기기")
         bold[MemoAttributes.Bold.self] = true
-        memo += bold + AttributedString("로\n• 달은 위아래로 넘기기\n• 위젯은 ")
+        memo += bold + AttributedString("로\n• 달은 옆으로 밀어 넘기기\n• 위젯은 ")
         var marked = AttributedString("불 끈 갤러리")
         marked[MemoAttributes.Highlight.self] = .yellow
         memo += marked + AttributedString(" 그대로\n\t- 홈 화면과 잠금 화면\n1. 달력\n2. 메모\n> 시안은 A안으로 정했어요\n────────\n")
