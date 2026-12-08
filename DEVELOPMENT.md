@@ -31,11 +31,24 @@ Debug 빌드에는 위젯을 넣지 않아요. 위젯이 들어 있는 개발 �
 | 경로 | 내용 |
 | --- | --- |
 | `Apps/macOS` | 메인 앱 (SwiftUI, macOS 26+) |
-| `Widgets` | WidgetKit 확장 |
-| `Packages/SimplifyKit` | 앱·위젯·나중의 iOS 앱이 함께 쓰는 코드 |
+| `Apps/iOS` | iPhone 앱 (iOS 26+, iPhone만) |
+| `Apps/Shared` | 두 앱이 같이 쓰는 코드 (캘린더, 할 일, 일정 편집 모델, 메모 서식, 수식 그림 등) |
+| `Widgets` | Mac WidgetKit 확장 |
+| `WidgetsiOS` | iPhone 위젯 (홈 화면, 잠금 화면) |
+| `Packages/SimplifyKit` | 앱·위젯이 함께 쓰는 코드 |
 | `design` | 디자인 토큰(`tokens.json`)과 앱 아이콘 원본 |
 
-제품 방향과 원칙은 [PRODUCT.md](PRODUCT.md), 디자인 기준은 [DESIGN.md](DESIGN.md), 기기 사이 동기화 파일 형식은 [docs/SYNC_FORMAT.md](docs/SYNC_FORMAT.md)에 있어요.
+제품 방향과 원칙은 [PRODUCT.md](PRODUCT.md), 디자인 기준은 [DESIGN.md](DESIGN.md), 기기 사이 동기화 파일 형식은 [docs/SYNC_FORMAT.md](docs/SYNC_FORMAT.md), 휴대폰 화면·밀기 규칙·위젯·링크와 iOS ↔ Android 대응은 [docs/MOBILE_SCREENS.md](docs/MOBILE_SCREENS.md)에 있어요.
+
+## iPhone 앱
+
+```bash
+xcodegen generate
+xcodebuild -project Simplify.xcodeproj -scheme SimplifyiOS -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -derivedDataPath build/ios.noindex build
+```
+
+iPhone 앱은 번들 ID `dev.yoom.simplify.ios`, App Group `group.dev.yoom.simplify`를 써요(iOS의 App Group은 `group.`으로 시작해야 해요). Google 로그인은 iOS용 OAuth 클라이언트 ID를 `Config/Secrets.xcconfig`의 `GOOGLE_IOS_CLIENT_ID`에 넣어야 켜져요. 없으면 설정에서 Google 추가가 꺼져 있어요.
 
 ## 테스트
 

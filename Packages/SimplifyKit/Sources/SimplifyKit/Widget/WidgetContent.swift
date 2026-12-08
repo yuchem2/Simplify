@@ -16,6 +16,9 @@ public struct WidgetEvent: Identifiable, Hashable, Sendable {
     /// From a holiday calendar: it reddens the date and stays out of the marks.
     public let isHoliday: Bool
     public let isCompleted: Bool
+    /// Its calendar's name and the event's place, for the phone's lock screen line `업무 · 3층 회의실`.
+    public var calendarName: String?
+    public var location: String?
 
     public init(id: String, title: String, start: Date, end: Date, isAllDay: Bool, isBand: Bool, look: CalendarLook,
                 isReminder: Bool = false, isHoliday: Bool = false, isCompleted: Bool = false) {
@@ -50,11 +53,13 @@ public struct WidgetCalendar: Hashable, Sendable {
     public var look: CalendarLook
     public var isReminderList: Bool
     public var isHoliday: Bool
+    public var name: String?
 
-    public init(look: CalendarLook, isReminderList: Bool = false, isHoliday: Bool = false) {
+    public init(look: CalendarLook, isReminderList: Bool = false, isHoliday: Bool = false, name: String? = nil) {
         self.look = look
         self.isReminderList = isReminderList
         self.isHoliday = isHoliday
+        self.name = name
     }
 }
 
@@ -83,7 +88,23 @@ public enum WidgetContent {
         public let count: Int
         /// The day's first event (holidays aside), for the day's spoken label.
         public let first: WidgetEvent?
+        /// The day's public holidays, which only turn the number red in the ledger with marks.
+        public let holidays: [WidgetEvent]
+        /// All the day's events, holidays aside, in the order the day lists them.
+        public let events: [WidgetEvent]
         public var id: Date { date }
+
+        /// What a titles-only cell lists (the phone's 달력만): holidays, then all-day events, then
+        /// timed ones by start, finished events last.
+        public var titled: [WidgetEvent] { holidays + events }
+    }
+
+    /// How many of a cell's `count` titles show in `lines` lines: all when they fit, otherwise one
+    /// line fewer and `+more` on the last (3 → 3; 4 → 2 and +2).
+    public static func cellFit(count: Int, lines: Int = markLimit) -> (shown: Int, more: Int) {
+        guard count > lines else { return (count, 0) }
+        let shown = max(0, lines - 1)
+        return (shown, count - shown)
     }
 
     public static let markLimit = 3
@@ -91,9 +112,12 @@ public enum WidgetContent {
     public static func events(_ occurrences: [EventOccurrence], calendars: [String: WidgetCalendar]) -> [WidgetEvent] {
         occurrences.map { occurrence in
             let info = calendars[occurrence.sourceID] ?? WidgetCalendar(look: CalendarLook(.blue))
-            return WidgetEvent(id: occurrence.id, title: occurrence.title, start: occurrence.start, end: occurrence.end,
-                               isAllDay: occurrence.isAllDay, isBand: occurrence.isBand, look: info.look,
-                               isReminder: info.isReminderList, isHoliday: info.isHoliday, isCompleted: occurrence.isCompleted)
+            var event = WidgetEvent(id: occurrence.id, title: occurrence.title, start: occurrence.start, end: occurrence.end,
+                                    isAllDay: occurrence.isAllDay, isBand: occurrence.isBand, look: info.look,
+                                    isReminder: info.isReminderList, isHoliday: info.isHoliday, isCompleted: occurrence.isCompleted)
+            event.calendarName = info.name
+            event.location = occurrence.location
+            return event
         }
     }
 
@@ -108,6 +132,22 @@ public enum WidgetContent {
             .sorted { ($0.start, $0.title) < ($1.start, $1.title) }
         let all = bands + timed
         return all.filter { !$0.isCompleted } + all.filter(\.isCompleted)
+    }
+
+    /// The phone's 다가오는 일정: events of the days after today, in day and time order, unfinished
+    /// and not holidays, the first `limit`.
+    public static func upcoming(events: [WidgetEvent], now: Date, calendar: Calendar, limit: Int, days: Int = WidgetStore.comingDays) -> [WidgetEvent] {
+        let today = calendar.startOfDay(for: now)
+        var found: [WidgetEvent] = []
+        for offset in 1...max(1, days) where found.count < limit {
+            let date = calendar.date(byAdding: .day, value: offset, to: today)!
+            // A band shows on the first of its days only.
+            let list = timeOrdered(day(date, events: events, calendar: calendar))
+                .filter { !$0.isCompleted && !$0.isHoliday && (!$0.isBand || calendar.startOfDay(for: $0.start) == date) }
+                .filter { event in !found.contains { $0.id == event.id } }
+            found += list.prefix(limit - found.count)
+        }
+        return found
     }
 
     /// The small widget's list: what is still to come today, timed events first (one under way
@@ -245,7 +285,8 @@ public enum WidgetContent {
                 let isSunday = calendar.component(.weekday, from: date) == 1
                 return LedgerDay(date: date, number: calendar.component(.day, from: date), isInMonth: grid.isInMonth(date),
                                  isToday: date == todayStart, isRed: isSunday || list.contains(where: \.isHoliday),
-                                 marks: Array(own.prefix(markLimit)), count: own.count, first: own.first)
+                                 marks: Array(own.prefix(markLimit)), count: own.count, first: own.first,
+                                 holidays: list.filter(\.isHoliday), events: own)
             }
         }
     }

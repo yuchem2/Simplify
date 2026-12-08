@@ -37,52 +37,21 @@ struct TableCaret: Equatable {
 }
 
 extension MemoLineStyler {
-    static let tableKey = NSAttributedString.Key(MemoAttributes.Table.name)
+    static let tableKey = MemoTableLayout.key
     /// Room on either side of a cell's letters, as in the mockup.
-    nonisolated static let cellPadding: CGFloat = 10
+    nonisolated static let cellPadding: CGFloat = MemoTableLayout.cellPadding
     /// An empty column's width, so a new table has cells to click into.
-    static let leastCellWidth: CGFloat = 64
-    nonisolated static let ellipsis = "…"
+    static let leastCellWidth: CGFloat = MemoTableLayout.leastCellWidth
+    nonisolated static let ellipsis = MemoTableLayout.ellipsis
 
     /// The table the line at `location` is a row of: its id and its rows (lines without breaks).
     static func table(in text: NSAttributedString, at location: Int) -> (id: String, rows: [NSRange])? {
-        let string = text.string as NSString
-        guard location <= string.length else { return nil }
-        let line = string.lineRange(for: NSRange(location: location, length: 0))
-        guard let id = rowID(text, line) else { return nil }
-        var rows = [line]
-        while rows[0].location > 0 {
-            let above = string.lineRange(for: NSRange(location: rows[0].location - 1, length: 0))
-            guard rowID(text, above) == id else { break }
-            rows.insert(above, at: 0)
-        }
-        while let last = rows.last, NSMaxRange(last) < string.length, string.character(at: NSMaxRange(last) - 1) == 0x0A {
-            let below = string.lineRange(for: NSRange(location: NSMaxRange(last), length: 0))
-            guard rowID(text, below) == id else { break }
-            rows.append(below)
-        }
-        return (id, rows.map { MemoLists.lineContent(of: $0, in: string) })
-    }
-
-    /// The table id on a line's first letter; nil for an empty line or one outside a table.
-    static func rowID(_ text: NSAttributedString, _ line: NSRange) -> String? {
-        guard line.length > 0, line.location < text.length, (text.string as NSString).character(at: line.location) != 0x0A else { return nil }
-        return text.attribute(tableKey, at: line.location, effectiveRange: nil) as? String
+        MemoTableLayout.table(in: text, at: location)
     }
 
     /// Every table's letters in the memo, first row to last.
     static func tableSpans(in text: NSAttributedString) -> [NSRange] {
-        var spans: [NSRange] = []
-        var location = 0
-        while location < text.length {
-            if let table = table(in: text, at: location), let last = table.rows.last {
-                spans.append(MemoTables.span(of: table.rows))
-                location = NSMaxRange(last) + 1
-            } else {
-                location = NSMaxRange((text.string as NSString).lineRange(for: NSRange(location: location, length: 0)))
-            }
-        }
-        return spans
+        MemoTableLayout.spans(in: text)
     }
 
     /// How wide a table may be: the memo's line width.
@@ -95,42 +64,11 @@ extension MemoLineStyler {
     /// row's in bold) and its padding. Past `width` the columns share it: narrow ones keep their
     /// width and the rest split what is left evenly.
     static func tableEdges(_ text: NSAttributedString, rows: [NSRange], width: CGFloat?) -> [CGFloat] {
-        let string = text.string as NSString
-        var widths: [CGFloat] = []
-        for (index, row) in rows.enumerated() {
-            for (column, cell) in MemoTables.cellRanges(of: row, in: string).enumerated() {
-                let letters = text.copiedPart(cell)
-                if index == 0 { embolden(letters) }
-                let width = max(leastCellWidth, ceil(letters.size().width) + 2 * cellPadding)
-                if column < widths.count { widths[column] = max(widths[column], width) } else { widths.append(width) }
-            }
+        MemoTableLayout.edges(rows: rows, in: text.string as NSString, width: width) { index, cell in
+            let letters = text.copiedPart(cell)
+            if index == 0 { embolden(letters) }
+            return letters.size().width
         }
-        while widths.count < MemoTables.leastColumns { widths.append(leastCellWidth) }
-        if let width, widths.reduce(0, +) > width {
-            widths = shared(widths, width: width)
-        }
-        var edges: [CGFloat] = [0]
-        for width in widths { edges.append(edges[edges.count - 1] + width) }
-        return edges
-    }
-
-    /// Columns fitted into `width`: those narrower than an even share keep their width, and the
-    /// others split the rest evenly, in whole points.
-    static func shared(_ widths: [CGFloat], width: CGFloat) -> [CGFloat] {
-        var result = widths
-        var open = Array(widths.indices)
-        var left = width
-        while !open.isEmpty {
-            let share = left / CGFloat(open.count)
-            let narrow = open.filter { widths[$0] <= share }
-            guard !narrow.isEmpty else {
-                for index in open { result[index] = floor(share) }
-                break
-            }
-            for index in narrow { left -= widths[index] }
-            open.removeAll { narrow.contains($0) }
-        }
-        return result
     }
 
     /// A table's edges, measured again only when its letters or the memo's width changed.
@@ -206,36 +144,16 @@ extension MemoLineStyler {
         func width(_ from: Int, _ to: Int) -> CGFloat {
             to > from ? shown.attributedSubstring(from: NSRange(location: from, length: to - from)).size().width : 0
         }
-        guard cell.length > 0, width(cell.location, NSMaxRange(cell)) > room + 0.5 else { return (nil, nil) }
+        // Whether it fits at all is `MemoTableLayout.cut`'s to say.
+        guard cell.length > 0 else { return (nil, nil) }
         // The places between whole letters.
         var places = [cell.location]
         let letters = shown.string as NSString
         while let last = places.last, last < NSMaxRange(cell) {
             places.append(NSMaxRange(letters.rangeOfComposedCharacterSequence(at: last)))
         }
-        // The most letters from `from` on that fit in `limit`.
-        func fitting(from: Int, limit: CGFloat) -> Int {
-            var low = places.firstIndex(of: from) ?? 0, high = places.count - 1
-            while low < high {
-                let middle = (low + high + 1) / 2
-                if width(from, places[middle]) <= limit { low = middle } else { high = middle - 1 }
-            }
-            return places[low]
-        }
-        var start = cell.location
-        var end = fitting(from: start, limit: room - ellipsis)
-        if let caret, caret > end {
-            // The letters before the caret, with a `…` before them and one after when more follow.
-            let tail = caret < NSMaxRange(cell) ? ellipsis : 0
-            let limit = room - ellipsis - tail
-            var low = 0, high = places.firstIndex(of: caret) ?? places.count - 1
-            while low < high {
-                let middle = (low + high) / 2
-                if width(places[middle], caret) <= limit { high = middle } else { low = middle + 1 }
-            }
-            start = places[low]
-            end = caret
-        }
+        guard let shownPart = MemoTableLayout.cut(places: places, room: room, ellipsis: ellipsis, caret: caret, width: width) else { return (nil, nil) }
+        let (start, end) = shownPart
         let gone: [NSAttributedString.Key: Any] = [.font: hiddenTableFont, .foregroundColor: NSColor.clear, .backgroundColor: NSColor.clear,
                                                     .underlineStyle: 0, .strikethroughStyle: 0]
         if start > cell.location {

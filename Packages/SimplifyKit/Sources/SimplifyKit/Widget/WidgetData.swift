@@ -18,12 +18,22 @@ public struct WidgetData: Sendable {
     public var todos: [String: [TodoEntry]]?
     /// Marks take their calendar's shape too (설정 › 일반), as in the app.
     public var showsPatterns: Bool
+    /// Each day's first memo by day key, today's and tomorrow's like `todos`, for the phone's
+    /// 오늘 메모 widget (its midnight entry shows tomorrow's); nil when the diary store would not open.
+    public var memos: [String: WidgetMemo]?
 
-    public init(state: State, events: [WidgetEvent] = [], todos: [String: [TodoEntry]]? = [:], showsPatterns: Bool = false) {
+    public init(state: State, events: [WidgetEvent] = [], todos: [String: [TodoEntry]]? = [:], showsPatterns: Bool = false,
+                memos: [String: WidgetMemo]? = [:]) {
         self.state = state
         self.events = events
         self.todos = todos
         self.showsPatterns = showsPatterns
+        self.memos = memos
+    }
+
+    /// The day's first memo; one without any reads as an empty `하루`.
+    public func memo(on day: Date, calendar: Calendar) -> WidgetMemo? {
+        memos.map { $0[DayKey.key(day, calendar: calendar)] ?? WidgetMemo(noteID: nil, name: WidgetMemo.dayName, lines: [], more: 0) }
     }
 
     public func todos(on day: Date, calendar: Calendar) -> [TodoEntry]? {
@@ -71,19 +81,30 @@ public enum WidgetStore {
             }
             return result
         }
+        let memos = diary.flatMap { container -> [String: WidgetMemo]? in
+            let context = ModelContext(container)
+            var result: [String: WidgetMemo] = [:]
+            for offset in 0...1 {
+                let day = calendar.date(byAdding: .day, value: offset, to: now)!
+                // A store that cannot be read says so, rather than showing an empty memo.
+                guard let memo = WidgetMemo.load(day: day, calendar: calendar, context: context) else { return nil }
+                result[DayKey.key(day, calendar: calendar)] = memo
+            }
+            return result
+        }
         let patterns = SharedSettings.showsPatterns(in: defaults)
-        guard let cache else { return WidgetData(state: .unavailable, todos: todos, showsPatterns: patterns) }
+        guard let cache else { return WidgetData(state: .unavailable, todos: todos, showsPatterns: patterns, memos: memos) }
 
         let context = ModelContext(cache)
         let accounts = (try? context.fetch(FetchDescriptor<CalendarAccount>())) ?? []
-        guard !accounts.isEmpty else { return WidgetData(state: .noAccounts, todos: todos, showsPatterns: patterns) }
+        guard !accounts.isEmpty else { return WidgetData(state: .noAccounts, todos: todos, showsPatterns: patterns, memos: memos) }
         let reminderAccounts = Set(accounts.filter { $0.provider == .reminders }.map(\.id))
         let sources = (try? context.fetch(FetchDescriptor<CalendarSource>())) ?? []
         let visible = Set(sources.filter(\.isVisible).map(\.id))
         let styles = CalendarStyles.all(in: defaults)
         let calendars = Dictionary(sources.map {
             ($0.id, WidgetCalendar(look: (styles[$0.id] ?? CalendarStyle()).look(auto: $0.palette, isHoliday: $0.isHoliday),
-                                   isReminderList: reminderAccounts.contains($0.accountID), isHoliday: $0.isHoliday))
+                                   isReminderList: reminderAccounts.contains($0.accountID), isHoliday: $0.isHoliday, name: $0.name))
         }) { first, _ in first }
 
         // As the app shows them: the cache with unsent changes on top, visible calendars only.
@@ -92,7 +113,8 @@ public enum WidgetStore {
             .filter { visible.contains($0.sourceID) }
         if !(defaults.bool(forKey: SharedSettings.showsCompletedReminders)) { snapshots.removeAll(where: \.isCompleted) }
         let occurrences = OccurrenceBuilder.occurrences(from: snapshots, in: range(now: now, calendar: calendar), calendar: calendar)
-        return WidgetData(state: .ready, events: WidgetContent.events(occurrences, calendars: calendars), todos: todos, showsPatterns: patterns)
+        return WidgetData(state: .ready, events: WidgetContent.events(occurrences, calendars: calendars), todos: todos,
+                          showsPatterns: patterns, memos: memos)
     }
 
     /// A widget's checkbox: ticks or unticks the ToDo, and leaves a note for the app to read the store again.

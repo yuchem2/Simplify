@@ -76,12 +76,7 @@ extension MemoDraft {
     /// row throughout, of the first table in it.
     func keepTablesWhole() {
         if isComposing { return }
-        var fixes: [(line: Range<AttributedString.Index>, id: String)] = []
-        for line in MemoTodoLines.lines(in: text) where !line.isEmpty {
-            let values = text[line].runs[MemoAttributes.Table.self].map(\.0)
-            guard let first = values.compactMap({ $0 }).first, values.contains(where: { $0 != first }) else { continue }
-            fixes.append((line, first))
-        }
+        let fixes = MemoTableEditing.rowFixes(in: text)
         guard !fixes.isEmpty else { return }
         text.transform(updating: &selection) { text in
             for fix in fixes { text[fix.line][MemoAttributes.Table.self] = fix.id }

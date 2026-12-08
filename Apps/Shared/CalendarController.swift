@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import AuthenticationServices
 import EventKit
 import Foundation
@@ -181,6 +185,9 @@ final class CalendarController {
         reload()
     }
 
+    /// This build carries a Google client ID, so Google accounts can be added and synced.
+    var canUseGoogle: Bool { oauth != nil }
+
     var sourcesByAccount: [(Account, [Source])] {
         accounts.map { account in
             (account, sources.values.filter { $0.accountID == account.id }.sorted { $0.name < $1.name })
@@ -285,7 +292,11 @@ final class CalendarController {
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.syncAll()
+                #if os(macOS)
                 let active = NSApplication.shared.isActive
+                #else
+                let active = UIApplication.shared.applicationState == .active
+                #endif
                 try? await Task.sleep(for: .seconds(active ? 60 : 300))
             }
         }

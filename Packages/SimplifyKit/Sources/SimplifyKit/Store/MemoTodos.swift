@@ -106,6 +106,22 @@ public enum MemoChips {
         return strays
     }
 
+    /// Letters typed against a chip go back to plain words, a chip edited inside turns into plain
+    /// words, and stray box marks come off (`strays`, `strayBoxMarks`). What the Mac's and the
+    /// phone's editors run before a chip refresh could take typed letters for the chip's title.
+    /// Returns whether anything changed.
+    @discardableResult
+    public static func keepWhole(_ text: inout AttributedString, title: (UUID) -> String?) -> Bool {
+        guard !chips(in: text).isEmpty else { return false }
+        let strays = strays(in: text, title: title)
+        let boxMarks = strayBoxMarks(in: text)
+        guard !strays.isEmpty || !boxMarks.isEmpty else { return false }
+        text[strays][MemoAttributes.Todo.self] = nil
+        text[strays][MemoAttributes.TodoBox.self] = nil
+        text[boxMarks][MemoAttributes.TodoBox.self] = nil
+        return true
+    }
+
     /// Letters wearing the box mark that are not a chip's first letter. Formatting a selection
     /// can copy the box's attributes over the whole chip; the editor takes the mark off these.
     public static func strayBoxMarks(in text: AttributedString) -> RangeSet<AttributedString.Index> {

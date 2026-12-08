@@ -83,4 +83,46 @@ public enum MemoMath {
         }
         return out + String(text[at...].characters)
     }
+
+    /// A formula in a text view's letters (UTF-16).
+    public struct StoredFormula: Equatable, Sendable {
+        /// What shows as letters while it is written: the LaTeX, or a formula line without its line break.
+        public var letters: NSRange
+        public var latex: NSRange
+        public var isDisplay: Bool
+
+        public init(letters: NSRange, latex: NSRange, isDisplay: Bool) {
+            self.letters = letters
+            self.latex = latex
+            self.isDisplay = isDisplay
+        }
+    }
+
+    /// The formulas in one paragraph of a text view's letters, as `formulas(in:)` finds them in
+    /// the memo: a `$$ ` line, or runs of formula letters. None in a code block.
+    public static func formulas(in text: NSAttributedString, paragraph: NSRange) -> [StoredFormula] {
+        let string = text.string as NSString
+        guard paragraph.length > 0, NSMaxRange(paragraph) <= string.length else { return [] }
+        var line = paragraph
+        while line.length > 0, string.substring(with: NSRange(location: NSMaxRange(line) - 1, length: 1)).rangeOfCharacter(from: .newlines) != nil {
+            line.length -= 1
+        }
+        let code = NSAttributedString.Key(MemoAttributes.Code.name), math = NSAttributedString.Key(MemoAttributes.Math.name)
+        guard line.length > 0, (text.attribute(code, at: line.location, effectiveRange: nil) as? Bool) != true else { return [] }
+        let mark = (displayMark as NSString).length
+        if displayLaTeX(string.substring(with: line)) != nil {
+            return [StoredFormula(letters: line, latex: NSRange(location: line.location + mark, length: line.length - mark), isDisplay: true)]
+        }
+        var found: [StoredFormula] = []
+        text.enumerateAttribute(math, in: line) { value, range, _ in
+            guard (value as? Bool) == true else { return }
+            if let last = found.last, NSMaxRange(last.latex) == range.location {
+                found[found.count - 1].latex.length += range.length
+                found[found.count - 1].letters = found[found.count - 1].latex
+            } else {
+                found.append(StoredFormula(letters: range, latex: range, isDisplay: false))
+            }
+        }
+        return found
+    }
 }

@@ -427,38 +427,12 @@ final class MemoLineStyler: NSObject, NSTextContentStorageDelegate, NSTextLayout
         return nil
     }
 
-    /// A formula in the text view's letters.
-    struct StoredFormula: Equatable {
-        /// What shows as letters while it is written: the LaTeX, or a formula line without its line break.
-        var letters: NSRange
-        var latex: NSRange
-        var isDisplay: Bool
-    }
+    /// A formula in the text view's letters (`MemoMath.StoredFormula`).
+    typealias StoredFormula = MemoMath.StoredFormula
 
     /// The formulas in one paragraph, as `MemoMath` finds them in the memo.
     static func formulas(in text: NSAttributedString, paragraph: NSRange) -> [StoredFormula] {
-        let string = text.string as NSString
-        guard paragraph.length > 0, NSMaxRange(paragraph) <= string.length else { return [] }
-        var line = paragraph
-        while line.length > 0, string.substring(with: NSRange(location: NSMaxRange(line) - 1, length: 1)).rangeOfCharacter(from: .newlines) != nil {
-            line.length -= 1
-        }
-        guard line.length > 0, !isOn(text.attribute(codeKey, at: line.location, effectiveRange: nil)) else { return [] }
-        let mark = (MemoMath.displayMark as NSString).length
-        if MemoMath.displayLaTeX(string.substring(with: line)) != nil {
-            return [StoredFormula(letters: line, latex: NSRange(location: line.location + mark, length: line.length - mark), isDisplay: true)]
-        }
-        var found: [StoredFormula] = []
-        text.enumerateAttribute(mathKey, in: line) { value, range, _ in
-            guard isOn(value) else { return }
-            if let last = found.last, NSMaxRange(last.latex) == range.location {
-                found[found.count - 1].latex.length += range.length
-                found[found.count - 1].letters = found[found.count - 1].latex
-            } else {
-                found.append(StoredFormula(letters: range, latex: range, isDisplay: false))
-            }
-        }
-        return found
+        MemoMath.formulas(in: text, paragraph: paragraph)
     }
 
     private static func isFormulaLine(_ range: NSRange, in string: String) -> Bool {
@@ -1171,18 +1145,5 @@ struct MemoPrint: View {
         }
         .textStyle(.memo)
         .foregroundStyle(.ink)
-    }
-}
-
-extension NSAttributedString {
-    /// `range`'s letters and attributes as a string of its own. Not `attributedSubstring(from:)`:
-    /// on the memo's text (SwiftUI's storage) that makes a substring tied to itself, never freed,
-    /// and the memo makes one for each paragraph it draws again, on every key.
-    func copiedPart(_ range: NSRange) -> NSMutableAttributedString {
-        let part = NSMutableAttributedString(string: (string as NSString).substring(with: range))
-        enumerateAttributes(in: range) { attributes, run, _ in
-            part.setAttributes(attributes, range: NSRange(location: run.location - range.location, length: run.length))
-        }
-        return part
     }
 }

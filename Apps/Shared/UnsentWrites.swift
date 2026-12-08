@@ -4,6 +4,7 @@ import SimplifyKit
 /// Stands in the toolbar instead of the sync status while event changes have not reached their
 /// calendar (`CalendarController.showsUnsentWrites`): `보내기 대기 2건`, or with a warning sign
 /// `보내지 못한 일정 1건`. A click lists them in a box under it.
+#if os(macOS)
 struct UnsentWritesButton: View {
     @Bindable var calendars: CalendarController
 
@@ -24,6 +25,7 @@ struct UnsentWritesButton: View {
         }
     }
 }
+#endif
 
 struct UnsentWritesList: View {
     let calendars: CalendarController

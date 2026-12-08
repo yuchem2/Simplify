@@ -4,6 +4,7 @@ options:
   bundleIdPrefix: dev.yoom
   deploymentTarget:
     macOS: "26.0"
+    iOS: "26.0"
   createIntermediateGroups: true
 
 packages:
@@ -30,7 +31,8 @@ targets:
   Simplify:
     type: application
     platform: macOS
-    sources: [Apps/macOS]
+    # Apps/Shared: code both apps use (calendars, ToDos, the event editor's model, memo styling).
+    sources: [Apps/macOS, Apps/Shared]
     # GOOGLE_CLIENT_ID comes from Config/Secrets.xcconfig (git-ignored) through Base.xcconfig.
     configFiles:
       Debug: Config/Base.xcconfig
@@ -116,6 +118,72 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.yoom.simplify.widgets
 
+  # The iPhone app (docs/MOBILE_SCREENS.md). iPhone only; same stores and sync format as the Mac.
+  SimplifyiOS:
+    type: application
+    platform: iOS
+    sources: [Apps/iOS, Apps/Shared]
+    configFiles:
+      Debug: Config/Base.xcconfig
+      Release: Config/Base.xcconfig
+    dependencies:
+      - package: SimplifyKit
+      - package: SwiftMath
+      - target: SimplifyWidgetsiOS
+    info:
+      path: Apps/iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Simplify
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        SimplifyAppGroup: $(APP_GROUP_ID)
+        # Its own OAuth client (type iOS, this bundle id); empty until one exists, and Google stays off.
+        GoogleClientID: $(GOOGLE_IOS_CLIENT_ID)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # simplify://day|calendar|memo|todo/yyyy-MM-dd (AppLink); the widgets link to them.
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.yoom.simplify.day
+            CFBundleURLSchemes: [simplify]
+    entitlements:
+      path: Apps/iOS/SimplifyiOS.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - $(APP_GROUP_ID)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.yoom.simplify.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        # iOS groups must start with group.; the Mac's team-prefixed id is not accepted there.
+        APP_GROUP_ID: group.dev.yoom.simplify
+
+  SimplifyWidgetsiOS:
+    type: app-extension
+    platform: iOS
+    # The Mac's ToDo intent is the same on the iPhone.
+    sources: [WidgetsiOS, Widgets/ToggleTodoIntent.swift]
+    dependencies:
+      - package: SimplifyKit
+    info:
+      path: WidgetsiOS/Info.plist
+      properties:
+        CFBundleDisplayName: Simplify
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        SimplifyAppGroup: $(APP_GROUP_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WidgetsiOS/SimplifyWidgetsiOS.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - $(APP_GROUP_ID)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.yoom.simplify.ios.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        APP_GROUP_ID: group.dev.yoom.simplify
+
 schemes:
   Simplify:
     build:
@@ -127,3 +195,10 @@ schemes:
       config: Debug
       targets:
         - package: SimplifyKit/SimplifyKitTests
+
+  SimplifyiOS:
+    build:
+      targets:
+        SimplifyiOS: all
+    run:
+      config: Debug

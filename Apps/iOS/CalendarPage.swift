@@ -1,0 +1,404 @@
+import SwiftUI
+import SimplifyKit
+
+/// 달력: the month grid with the picked day's events under it, or the week as seven day strips
+/// (docs/MOBILE_SCREENS.md §1.1). The month turns by a swipe on the grid (sideways or up and
+/// down) and by ‹ ›.
+struct CalendarPage: View {
+    @Bindable var model: PhoneModel
+    @Bindable var calendars: CalendarController
+    let memos: PhoneMemos
+    @State private var editor: EditorItem?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            switch model.calendarMode {
+            case .month:
+                MonthGridView(model: model, calendars: calendars, todos: memos.todos)
+                DaySection(model: model, calendars: calendars, memos: memos) { open($0) }
+            case .week:
+                Spine()
+                WeekList(model: model, calendars: calendars, todos: memos.todos)
+            }
+        }
+        .sheet(item: $editor) { item in
+            EventSheet(editor: item.model, calendars: calendars, model: model)
+        }
+        .onChange(of: editor == nil) { _, closed in model.isSheetOpen = !closed }
+        #if DEBUG && targetEnvironment(simulator)
+        .task { if PhoneSample.shot == "event" { newEvent() } }
+        #endif
+    }
+
+    private var header: some View {
+        PageHeader {
+            switch model.calendarMode {
+            case .month:
+                let c = model.calendar.dateComponents([.year, .month], from: model.month.start)
+                StepTitle(main: "\(c.month!)월", small: "\(c.year!)", previous: "지난달", next: "다음 달") { model.turnMonth(by: $0) }
+            case .week:
+                let title = DayFollow.title(model.selectedDay, scope: .week, calendar: model.calendar)
+                StepTitle(main: title.main, small: title.small, previous: "지난주", next: "다음 주") { model.turnWeek(by: $0) }
+            }
+        } trailing: {
+            SegmentedTabs([(PhoneModel.CalendarMode.month, "월"), (.week, "주")], selection: $model.calendarMode)
+                .font(.system(size: 12))
+            Button { newEvent() } label: {
+                Image(systemName: "plus").font(.system(size: 17, weight: .regular))
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(calendars.writableSources.isEmpty)
+            .accessibilityLabel("일정 추가")
+        }
+    }
+
+    private func newEvent() {
+        guard let source = calendars.defaultSourceForNewEvent ?? calendars.writableSources.first?.1.first?.id else { return }
+        editor = EditorItem(model: EventEditorModel(newOn: model.selectedDay, sourceID: source, calendar: model.calendar))
+    }
+
+    private func open(_ occurrence: EventOccurrence) {
+        guard let event = calendars.event(id: occurrence.eventID) else { return }
+        editor = EditorItem(model: EventEditorModel(editing: occurrence, event: event, calendar: model.calendar))
+    }
+
+    struct EditorItem: Identifiable {
+        let id = UUID()
+        let model: EventEditorModel
+    }
+}
+
+// MARK: - Month grid
+
+/// Seven narrow columns: colour marks, all-day bands and ✓N instead of titles; weekend columns a
+/// step off the paper; today a 3 pt ink bar over its cell; the picked day ringed in ink.
+private struct MonthGridView: View {
+    let model: PhoneModel
+    let calendars: CalendarController
+    let todos: TodoBook
+    static let cellHeight: CGFloat = 54
+    /// A finger on the grid; reset by SwiftUI when the gesture ends or is cancelled.
+    @GestureState private var touching = false
+
+    var body: some View {
+        let grid = model.grid
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(model.calendar.weekdaysInOrder, id: \.self) { weekday in
+                    Text(Calendar.weekdayName(weekday)).font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(weekday == 1 ? Color.holiday : Color.inkSoft)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 20)
+            Spine()
+            ForEach(grid.weeks, id: \.first) { week in
+                HStack(spacing: 0) {
+                    ForEach(week, id: \.self) { day in
+                        DayCellView(day: day, model: model, calendars: calendars, inMonth: grid.isInMonth(day),
+                                    todoCount: todos.remaining(on: day, calendar: model.calendar))
+                    }
+                }
+                .frame(height: Self.cellHeight)
+                Rectangle().fill(.ink).frame(height: Metrics.line)
+            }
+        }
+        .padding(.horizontal, Metrics.spaceM)
+        .contentShape(Rectangle())
+        // The grid's own swipe: sideways or up and down turns the month. A finger on it holds the
+        // pages still (`PhoneModel.isTouchingGrid`).
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .updating($touching) { _, touching, _ in touching = true }
+                .onEnded { value in
+                    let dx = value.translation.width, dy = value.translation.height
+                    if abs(dx) > 50, abs(dx) > abs(dy) {
+                        withAnimation(.easeOut(duration: Metrics.motionPanel)) { model.turnMonth(by: dx < 0 ? 1 : -1) }
+                    } else if abs(dy) > 50 {
+                        withAnimation(.easeOut(duration: Metrics.motionPanel)) { model.turnMonth(by: dy < 0 ? 1 : -1) }
+                    }
+                }
+        )
+        .onChange(of: touching) { _, on in model.isTouchingGrid = on }
+        .onDisappear { model.isTouchingGrid = false }
+        .accessibilityAction(named: "지난달") { model.turnMonth(by: -1) }
+        .accessibilityAction(named: "다음 달") { model.turnMonth(by: 1) }
+    }
+}
+
+private struct DayCellView: View {
+    let day: Date
+    let model: PhoneModel
+    let calendars: CalendarController
+    let inMonth: Bool
+    let todoCount: Int
+
+    var body: some View {
+        let slots = calendars.slots[day] ?? []
+        let bands = slots.filter { $0.occurrence.isBand }
+        let timed = slots.filter { !$0.occurrence.isBand }
+        let isRed = model.isRedDay(day) || calendars.holidayDays.contains(day)
+        let isToday = day == model.today
+        let weekday = model.calendar.component(.weekday, from: day)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: "\(model.calendar.component(.day, from: day))")
+                .font(.system(size: 13, weight: !inMonth ? .regular : isToday ? .bold : .semibold)).monospacedDigit()
+                .foregroundStyle(!inMonth ? Color.inkFaint : isRed ? Color.holiday : Color.ink)
+                .padding(.leading, 2)
+            ForEach(bands.prefix(2), id: \.occurrence.id) { slot in
+                Rectangle().fill(look(slot).ink).frame(height: 5).padding(.horizontal, -3)
+            }
+            if !timed.isEmpty {
+                HStack(spacing: 3) {
+                    ForEach(timed.prefix(4), id: \.occurrence.id) { slot in
+                        Mark(look(slot).ink, size: 6, outlined: false, shape: look(slot).shape)
+                    }
+                }
+                .padding(.leading, 2)
+            }
+            if todoCount > 0 {
+                HStack(spacing: 1) {
+                    Glyph(.check, size: 9, weight: Metrics.lineBox)
+                    Text(verbatim: "\(todoCount)").font(.system(size: 11)).monospacedDigit()
+                }
+                .foregroundStyle(.inkSoft)
+                .padding(.leading, 2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 3)
+        .padding(.top, 5)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(weekday == 1 || weekday == 7 ? Color.raised : Color.clear)
+        .overlay(alignment: .top) { if isToday { Rectangle().fill(.ink).frame(height: 3) } }
+        .overlay { if day == model.selectedDay { Rectangle().strokeBorder(.ink, lineWidth: 2) } }
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture { model.select(day) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label(slots))
+        .accessibilityAddTraits(day == model.selectedDay ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.select(day) }
+    }
+
+    private func look(_ slot: OccurrenceBuilder.Slot) -> CalendarLook {
+        calendars.sources[slot.occurrence.sourceID]?.look ?? CalendarLook(.blue)
+    }
+
+    private func label(_ slots: [OccurrenceBuilder.Slot]) -> String {
+        let c = model.calendar.dateComponents([.month, .day, .weekday], from: day)
+        var parts = ["\(c.month!)월 \(c.day!)일 \(Calendar.weekdayName(c.weekday!))요일"]
+        if day == model.today { parts.append("오늘") }
+        if !slots.isEmpty { parts.append("일정 \(slots.count)개") }
+        if todoCount > 0 { parts.append("할 일 \(todoCount)개") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+// MARK: - The picked day
+
+/// Under the grid: the picked day's events, then 메모 n개 · 할 일 a/b, which opens 메모.
+private struct DaySection: View {
+    let model: PhoneModel
+    let calendars: CalendarController
+    let memos: PhoneMemos
+    let open: (EventOccurrence) -> Void
+
+    var body: some View {
+        let slots = calendars.slots[model.selectedDay] ?? []
+        let c = model.calendar.dateComponents([.month, .day, .weekday], from: model.selectedDay)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("\(c.month!)월 \(c.day!)일 \(Calendar.weekdayName(c.weekday!))요일").font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    Text(slots.isEmpty ? "" : "일정 \(slots.count)").font(.system(size: 12)).foregroundStyle(.inkSoft)
+                }
+                .padding(.bottom, Metrics.spaceS)
+                if calendars.accounts.isEmpty {
+                    VStack(alignment: .leading, spacing: Metrics.spaceS) {
+                        Text("설정에서 캘린더를 연결하면 일정이 보여요").font(.system(size: 14)).foregroundStyle(.inkSoft)
+                        Button("설정 열기") { model.tab = .settings }.buttonStyle(DrawnButtonStyle(.plain))
+                    }
+                    .padding(.vertical, Metrics.spaceS)
+                } else if slots.isEmpty {
+                    Text("일정 없음").font(.system(size: 14)).foregroundStyle(.inkSoft).padding(.vertical, Metrics.spaceS)
+                }
+                ForEach(Array(slots.enumerated()), id: \.element.occurrence.id) { index, slot in
+                    if index > 0 { Rectangle().fill(.shadeSoft).frame(height: Metrics.line) }
+                    EventRow(occurrence: slot.occurrence, source: calendars.sources[slot.occurrence.sourceID],
+                             calendar: model.calendar, isUnsent: calendars.isUnsent(slot.occurrence))
+                        .contentShape(Rectangle())
+                        .onTapGesture { open(slot.occurrence) }
+                        .accessibilityAddTraits(.isButton)
+                }
+                summary
+            }
+            .padding(.horizontal, Metrics.spaceXl)
+            .padding(.top, Metrics.spaceM)
+        }
+    }
+
+    private var summary: some View {
+        let day = Period(containing: model.selectedDay, scope: .day, calendar: model.calendar)
+        let entries = memos.todos.entries(for: day)
+        return Button {
+            model.scope = .day
+            model.tab = .memo
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("메모 \(memos.count(in: day))개 · 할 일 \(entries.count { $0.isDone })/\(entries.count)")
+                        .font(.system(size: 14)).monospacedDigit()
+                    Text("왼쪽으로 밀면 이날 메모").font(.system(size: 12)).foregroundStyle(.inkSoft)
+                }
+                Spacer()
+                Text("›").font(.system(size: 13)).foregroundStyle(.inkSoft)
+            }
+            .padding(.vertical, Metrics.spaceM)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .top) { Rectangle().fill(.shadeSoft).frame(height: Metrics.line) }
+        .padding(.top, Metrics.spaceS)
+    }
+}
+
+/// `14:00 / 15:00 ■ 디자인 리뷰` with the place under it.
+private struct EventRow: View {
+    let occurrence: EventOccurrence
+    let source: CalendarController.Source?
+    let calendar: Calendar
+    let isUnsent: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Metrics.spaceM + 2) {
+            Group {
+                if occurrence.isBand {
+                    Text("종일")
+                } else {
+                    Text("\(DateText.shortClock(occurrence.start, calendar: calendar))\n\(DateText.shortClock(occurrence.end, calendar: calendar))")
+                }
+            }
+            .font(.system(size: 12)).monospacedDigit().foregroundStyle(.inkSoft)
+            .frame(width: 44, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Mark(source?.look.ink, size: 8, outlined: false, shape: source?.look.shape)
+                    Text(occurrence.title).font(.system(size: 14))
+                        .strikethrough(occurrence.isCompleted)
+                    if isUnsent { Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 10)).foregroundStyle(.inkSoft) }
+                }
+                if let place = occurrence.location, !place.isEmpty {
+                    Text(place).font(.system(size: 12)).foregroundStyle(.inkSoft)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Week
+
+/// A week as seven rows: the date, the day's bands, its 9–24 strip and a line of its times.
+private struct WeekList: View {
+    let model: PhoneModel
+    let calendars: CalendarController
+    let todos: TodoBook
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(model.shownWeek.days, id: \.self) { day in
+                    WeekRow(day: day, model: model, calendars: calendars, todoCount: todos.remaining(on: day, calendar: model.calendar))
+                    Rectangle().fill(.shadeSoft).frame(height: Metrics.line)
+                }
+            }
+        }
+    }
+}
+
+private struct WeekRow: View {
+    let day: Date
+    let model: PhoneModel
+    let calendars: CalendarController
+    let todoCount: Int
+
+    var body: some View {
+        let slots = calendars.slots[day] ?? []
+        let bands = slots.filter { $0.occurrence.isBand }
+        let timed = slots.filter { !$0.occurrence.isBand }
+        let weekday = model.calendar.component(.weekday, from: day)
+        let isToday = day == model.today
+        let isRed = weekday == 1 || calendars.holidayDays.contains(day)
+        HStack(alignment: .top, spacing: Metrics.spaceM) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: "\(model.calendar.component(.day, from: day))").font(.display(20)).monospacedDigit()
+                    .foregroundStyle(isRed ? Color.holiday : Color.ink)
+                Text(Calendar.weekdayName(weekday)).font(.system(size: 11, weight: .medium)).foregroundStyle(.inkSoft)
+            }
+            .padding(.top, isToday ? 4 : 0)
+            .frame(width: 44, alignment: .leading)
+            .overlay(alignment: .top) { if isToday { Rectangle().fill(.ink).frame(height: 3) } }
+            VStack(alignment: .leading, spacing: Metrics.spaceXs) {
+                ForEach(bands, id: \.occurrence.id) { slot in
+                    let look = calendars.sources[slot.occurrence.sourceID]?.look ?? CalendarLook(.blue)
+                    Text(slot.occurrence.title).font(.system(size: 12)).lineLimit(1)
+                        .padding(.leading, 6)
+                        .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                        .background(look.tint)
+                        .overlay(alignment: .leading) { Rectangle().fill(look.ink).frame(width: 3) }
+                }
+                DayStrip(items: timed.map { item($0) }, now: isToday ? nowMinutes : nil, height: 16, showsLabels: false)
+                HStack(spacing: 0) {
+                    Text(line(timed, bandsOnly: !bands.isEmpty)).lineLimit(1)
+                    if todoCount > 0 {
+                        Text(" · ")
+                        Glyph(.check, size: 9, weight: Metrics.lineBox)
+                        Text(verbatim: "\(todoCount)")
+                    }
+                }
+                .font(.system(size: 12)).monospacedDigit().foregroundStyle(.inkSoft)
+            }
+        }
+        .padding(.horizontal, Metrics.spaceXl)
+        .padding(.vertical, 7)
+        .background(weekday == 1 || weekday == 7 ? Color.raised : Color.paper)
+        .contentShape(Rectangle())
+        .onTapGesture { model.select(day) }
+        .overlay { if day == model.selectedDay { Rectangle().strokeBorder(.ink, lineWidth: 2) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var nowMinutes: Int {
+        let c = model.calendar.dateComponents([.hour, .minute], from: .now)
+        return c.hour! * 60 + c.minute!
+    }
+
+    private func item(_ slot: OccurrenceBuilder.Slot) -> DayStrip.Item {
+        let start = model.calendar.dateComponents([.hour, .minute], from: slot.occurrence.start)
+        let minutes = start.hour! * 60 + start.minute!
+        let length = Int(slot.occurrence.end.timeIntervalSince(slot.occurrence.start) / 60)
+        return DayStrip.Item(id: slot.occurrence.id, start: minutes, end: minutes + max(length, 15),
+                             look: calendars.sources[slot.occurrence.sourceID]?.look ?? CalendarLook(.blue))
+    }
+
+    private func line(_ timed: [OccurrenceBuilder.Slot], bandsOnly: Bool) -> AttributedString {
+        guard !timed.isEmpty else { return AttributedString(bandsOnly ? "" : "일정 없음") }
+        var text = AttributedString()
+        for (index, slot) in timed.enumerated() {
+            if index > 0 { text += AttributedString(" · ") }
+            var time = AttributedString(DateText.shortClock(slot.occurrence.start, calendar: model.calendar))
+            time.foregroundColor = .ink
+            time.font = .system(size: 12, weight: .medium)
+            text += time + AttributedString(" \(slot.occurrence.title)")
+        }
+        return text
+    }
+}

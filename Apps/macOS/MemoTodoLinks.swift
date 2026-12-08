@@ -23,15 +23,10 @@ extension MemoDraft {
         // Not while a Korean syllable is being composed: changing the text would break it up.
         // The finished syllable is another change, and is tidied then.
         if isComposing { return }
-        guard !MemoChips.chips(in: text).isEmpty else { return }
-        let strays = MemoChips.strays(in: text) { todos.item($0)?.title }
-        let boxMarks = MemoChips.strayBoxMarks(in: text)
-        guard !strays.isEmpty || !boxMarks.isEmpty else { return }
-        text.transform(updating: &selection) { text in
-            text[strays][MemoAttributes.Todo.self] = nil
-            text[strays][MemoAttributes.TodoBox.self] = nil
-            text[boxMarks][MemoAttributes.TodoBox.self] = nil
-        }
+        // Checked on a copy first: a transform with nothing to change would still be a change.
+        var tidied = text
+        guard MemoChips.keepWhole(&tidied, title: { todos.item($0)?.title }) else { return }
+        text.transform(updating: &selection) { MemoChips.keepWhole(&$0) { todos.item($0)?.title } }
     }
 
     /// A Korean syllable (or any input method's text) is being composed in the focused text view.
