@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Simplify"
-include(":app")
+include(":app", ":core")
