@@ -7,6 +7,11 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    // Foundation's `AttributedString(markdown:)` counterpart for pasted Markdown, with GFM tables, strikethrough and bare-address links.
+    implementation("org.commonmark:commonmark:0.33.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.33.0")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.33.0")
+    implementation("org.commonmark:commonmark-ext-autolink:0.33.0")
     testImplementation(kotlin("test"))
 }
 
