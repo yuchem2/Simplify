@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import java.time.temporal.WeekFields
 
 /**
@@ -31,8 +32,17 @@ data class SimplifyCalendar(val firstWeekday: Int = 1, val zone: ZoneId = ZoneId
     fun startOfDay(instant: Instant): Instant = startOfDay(date(instant))
 
     /** Local wall time to an instant, as Swift's `calendar.date(from: DateComponents(...))`. */
-    fun instant(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0): Instant =
-        ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zone).toInstant()
+    fun instant(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0, second: Int = 0): Instant =
+        ZonedDateTime.of(year, month, day, hour, minute, second, 0, zone).toInstant()
+
+    /** This calendar in the zone [id] names; unchanged when [id] is null or no zone (Swift's `cal.timeZone = zone`). */
+    fun inZone(id: String?): SimplifyCalendar = zoneOrNull(id)?.let { copy(zone = it) } ?: this
+
+    /** `calendar.date(byAdding: .day, value: days, to:)`: the same wall-clock time [days] later. */
+    fun addDays(instant: Instant, days: Long): Instant = zoned(instant).plusDays(days).toInstant()
+
+    /** `calendar.dateComponents([.day], from:, to:).day`: whole days on the wall clock, truncated. */
+    fun daysBetween(from: Instant, to: Instant): Int = ChronoUnit.DAYS.between(zoned(from), zoned(to)).toInt()
 
     /** First day of the week holding [day]. */
     fun weekStart(day: LocalDate): LocalDate = day.with(weekFields.dayOfWeek(), 1)
@@ -46,5 +56,14 @@ data class SimplifyCalendar(val firstWeekday: Int = 1, val zone: ZoneId = ZoneId
 
         /** Week keys are always numbered in Sunday weeks. */
         val sundayWeeks: WeekFields = WeekFields.of(DayOfWeek.SUNDAY, 1)
+
+        /** Swift weekday number (1 = Sunday) to [DayOfWeek]. */
+        fun dayOfWeek(weekday: Int): DayOfWeek = DayOfWeek.of((weekday + 5) % 7 + 1)
+
+        /** Swift's `TimeZone(identifier:)`: null for null or an unknown id. */
+        fun zoneOrNull(id: String?): ZoneId? = id?.let { runCatching { ZoneId.of(it) }.getOrNull() }
     }
 }
+
+/** Foundation's `DateInterval`: from [start] up to [end], exclusive. */
+data class DateInterval(val start: Instant, val end: Instant)
