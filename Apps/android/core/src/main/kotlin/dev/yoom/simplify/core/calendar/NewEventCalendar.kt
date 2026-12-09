@@ -1,5 +1,9 @@
 package dev.yoom.simplify.core.calendar
 
+import dev.yoom.simplify.core.sync.SettingValue
+import dev.yoom.simplify.core.sync.SyncedSettings
+import dev.yoom.simplify.core.widget.Defaults
+
 /** Which calendar a new event starts in (설정 › 일반 › 새 일정). */
 object NewEventCalendar {
     /** The shared setting holding the choice: a calendar key, a calendar id from before keys, or nothing for the last one used. */
@@ -27,5 +31,14 @@ object NewEventCalendar {
         return named.firstOrNull { it in writable } ?: named.firstOrNull() ?: choice
     }
 
-    // `migrate(keys:in:)` rewrites the stored choice through the synced settings; it comes with them (A2).
+    /**
+     * Rewrites a choice kept as a calendar id as that calendar's key, stamped 1 ms after the old choice: it
+     * wins only the tie with a device still holding the old id. Safe to run on every reload.
+     */
+    fun migrate(keys: Map<String, String>, defaults: Defaults) {
+        val choice = defaults[PREFERRED_KEY] as? String ?: return
+        val key = keys[choice] ?: return
+        val picked = SyncedSettings.snapshot(defaults)[PREFERRED_KEY]?.changedAt ?: return
+        SyncedSettings.set(SettingValue.Str(key), PREFERRED_KEY, defaults, picked.plusMillis(1))
+    }
 }

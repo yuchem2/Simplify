@@ -1,5 +1,6 @@
 package dev.yoom.simplify.core.calendar
 
+import dev.yoom.simplify.core.store.parseUuid
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -25,26 +26,36 @@ val SwiftJson: Json = Json {
     ignoreUnknownKeys = true
 }
 
+private const val REFERENCE = 978_307_200L
+
+/** Swift's `Date(timeIntervalSinceReferenceDate:)`: seconds since 2001-01-01 UTC. */
+fun swiftDate(seconds: Double): Instant {
+    val whole = Math.floor(seconds)
+    return Instant.ofEpochSecond(whole.toLong() + REFERENCE, Math.round((seconds - whole) * 1e9))
+}
+
+/** Swift's `timeIntervalSinceReferenceDate`. */
+val Instant.swiftSeconds: Double get() = (epochSecond - REFERENCE) + nano / 1e9
+
+/** Swift's `Date.distantPast` (year 1, `-63114076800`). */
+val DISTANT_PAST: Instant = swiftDate(-63_114_076_800.0)
+
 /** `Date`: seconds since 2001-01-01 UTC, as a number. */
 object SwiftDateSerializer : KSerializer<Instant> {
-    private const val REFERENCE = 978_307_200L
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("SwiftDate", PrimitiveKind.DOUBLE)
 
-    override fun serialize(encoder: Encoder, value: Instant) =
-        encoder.encodeDouble((value.epochSecond - REFERENCE) + value.nano / 1e9)
+    override fun serialize(encoder: Encoder, value: Instant) = encoder.encodeDouble(value.swiftSeconds)
 
-    override fun deserialize(decoder: Decoder): Instant {
-        val seconds = decoder.decodeDouble()
-        val whole = Math.floor(seconds)
-        return Instant.ofEpochSecond(whole.toLong() + REFERENCE, Math.round((seconds - whole) * 1e9))
-    }
+    override fun deserialize(decoder: Decoder): Instant = swiftDate(decoder.decodeDouble())
 }
 
 /** `UUID`: upper-case, as `uuidString`. */
 object SwiftUUIDSerializer : KSerializer<UUID> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("SwiftUUID", PrimitiveKind.STRING)
     override fun serialize(encoder: Encoder, value: UUID) = encoder.encodeString(value.toString().uppercase())
-    override fun deserialize(decoder: Decoder): UUID = UUID.fromString(decoder.decodeString())
+    // Swift's `UUID(uuidString:)` takes only the 36-letter form; `UUID.fromString` takes more.
+    override fun deserialize(decoder: Decoder): UUID =
+        decoder.decodeString().let { parseUuid(it) ?: throw SerializationException("not a UUID: $it") }
 }
 
 /**

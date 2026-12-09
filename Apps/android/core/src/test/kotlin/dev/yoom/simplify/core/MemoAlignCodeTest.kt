@@ -5,14 +5,14 @@ import dev.yoom.simplify.core.store.AttributedText
 import dev.yoom.simplify.core.store.MemoAlign
 import dev.yoom.simplify.core.store.MemoAttrs
 import dev.yoom.simplify.core.store.MemoText
+import dev.yoom.simplify.core.sync.SyncMerge
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Port of MemoAlignCodeTests.swift. Skipped: syncKeepsAlignmentAndInlineCodeWhenJoining
- * (SyncMerge, the sync agent's), notesGetTextAlignAndFixedWidthLetters and
+ * Port of MemoAlignCodeTests.swift. Skipped: notesGetTextAlignAndFixedWidthLetters and
  * listLinesStayLeftAndCarryNoInsetToNotes (NotesHTML, Apple Notes only).
  */
 class MemoAlignCodeTest {
@@ -46,5 +46,15 @@ class MemoAlignCodeTest {
         assertEquals("줄", MemoText.decodeIfReadable("""{"v":1,"runs":[{"t":"줄","al":3,"kc":"yes"}]}""".toByteArray())?.string)
         val unknown = assertNotNull(MemoText.decodeIfReadable("""{"v":1,"runs":[{"t":"줄","al":"justified"}]}""".toByteArray()))
         assertTrue(unknown.runs.all { it.attributes.align == null })
+    }
+
+    @Test fun syncKeepsAlignmentAndInlineCodeWhenJoining() {
+        val top = t("위", MemoAttrs(align = MemoAlign.CENTER)) + t(" ") + t("코드", MemoAttrs(inlineCode = true))
+        val bottom = t("아래", MemoAttrs(align = MemoAlign.RIGHT))
+        val joined = assertNotNull(SyncMerge.joined(MemoText.encode(top)!!, MemoText.encode(bottom)!!))
+        val text = MemoText.decode(joined)
+        assertTrue(text.runs.any { it.attributes.align == MemoAlign.CENTER && text.substring(it.range) == "위" })
+        assertTrue(text.runs.any { it.attributes.align == MemoAlign.RIGHT && text.substring(it.range) == "아래" })
+        assertTrue(text.runs.any { it.attributes.inlineCode && text.substring(it.range) == "코드" })
     }
 }

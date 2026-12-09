@@ -5,15 +5,23 @@ import dev.yoom.simplify.core.calendar.CalendarKey
 import dev.yoom.simplify.core.calendar.CalendarProviderKind
 import dev.yoom.simplify.core.calendar.CalendarSource
 import dev.yoom.simplify.core.calendar.NewEventCalendar
+import dev.yoom.simplify.core.calendar.CalendarStyle
+import dev.yoom.simplify.core.calendar.CalendarStyles
+import dev.yoom.simplify.core.calendar.swiftDate
+import dev.yoom.simplify.core.design.MarkShape
+import dev.yoom.simplify.core.design.Palette
+import dev.yoom.simplify.core.sync.SettingValue
+import dev.yoom.simplify.core.sync.SyncFile
+import dev.yoom.simplify.core.sync.SyncSetting
+import dev.yoom.simplify.core.sync.SyncSnapshot
+import dev.yoom.simplify.core.sync.SyncedSettings
+import dev.yoom.simplify.core.widget.MemoryDefaults
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * Port of CalendarKeyTests.swift (pure parts). Skipped: `oldStylesMoveToTheKeyOnce`,
- * `aStyleSetByKeyDropsTheOldOne`, `disconnectingKeepsKeysAnotherAccountStillHas` and `writesAndReadsKeyedSettings`
- * (calendar styles in UserDefaults, synced settings and the sync file), and the `NewEventCalendar.migrate`
- * half of `theNewEventCalendarIsKeptByKey` (synced settings).
+ * Port of CalendarKeyTests.swift, every case (UserDefaults as [MemoryDefaults]).
  */
 class CalendarKeyTest {
     companion object {
@@ -57,9 +65,74 @@ class CalendarKeyTest {
         assertNull(keys["gone:1|x"])
     }
 
-    /** The `sourceID` half of Swift's `theNewEventCalendarIsKeptByKey`. */
+    // Styles
+
+    @Test fun oldStylesMoveToTheKeyOnce() {
+        val defaults = MemoryDefaults()
+        val keys = CalendarKey.keys(sources, accounts)
+        val teal = CalendarStyle(palette = Palette.TEAL)
+        CalendarStyles.set(teal, HOME, defaults = defaults)
+        val picked = SyncedSettings.snapshot(defaults)["calendarStyles|$HOME"]!!.changedAt
+
+        CalendarStyles.migrate(keys, defaults)
+        assertEquals(teal, CalendarStyles.all(defaults)["apple:icloud:집"])
+        // The id's copy stays for older apps; the key's carries the time it was picked.
+        assertEquals(teal, CalendarStyles.all(defaults)[HOME])
+        val settings = SyncedSettings.snapshot(defaults)
+        assertEquals(SyncSetting(SettingValue.Style(teal), picked), settings["calendarStyles|apple:icloud:집"])
+        // The EventKit calendar of the same name reads it.
+        assertEquals(teal, CalendarStyles.style("$EVENTKIT|EK-HOME", "apple:icloud:집", CalendarStyles.all(defaults)))
+
+        // Again: nothing changes.
+        CalendarStyles.migrate(keys, defaults)
+        assertEquals(settings, SyncedSettings.snapshot(defaults))
+
+        // A newer choice under the key is not overwritten by the old one.
+        CalendarStyles.set(CalendarStyle(palette = Palette.PINK), "$EVENTKIT|EK-HOME", "apple:icloud:집", defaults)
+        CalendarStyles.migrate(keys, defaults)
+        assertEquals(CalendarStyle(palette = Palette.PINK), CalendarStyles.all(defaults)["apple:icloud:집"])
+    }
+
+    @Test fun aStyleSetByKeyDropsTheOldOne() {
+        val defaults = MemoryDefaults()
+        CalendarStyles.set(CalendarStyle(palette = Palette.TEAL), HOME, defaults = defaults)
+        // Not migrated yet: read through the id.
+        assertEquals(CalendarStyle(palette = Palette.TEAL), CalendarStyles.style(HOME, "apple:icloud:집", CalendarStyles.all(defaults)))
+        CalendarStyles.set(CalendarStyle(palette = Palette.GREEN), HOME, "apple:icloud:집", defaults)
+        assertEquals(mapOf("apple:icloud:집" to CalendarStyle(palette = Palette.GREEN)), CalendarStyles.all(defaults))
+        // Back to 자동 by key: the old colour does not show through.
+        CalendarStyles.set(CalendarStyle(), HOME, "apple:icloud:집", defaults)
+        assertNull(CalendarStyles.style(HOME, "apple:icloud:집", CalendarStyles.all(defaults)))
+        assertNull(SyncedSettings.snapshot(defaults)["calendarStyles|$HOME"]?.value)
+    }
+
+    @Test fun disconnectingKeepsKeysAnotherAccountStillHas() {
+        val defaults = MemoryDefaults()
+        val keys = CalendarKey.keys(sources, accounts)
+        CalendarStyles.set(CalendarStyle(palette = Palette.TEAL), HOME, "apple:icloud:집", defaults)
+        CalendarStyles.set(CalendarStyle(palette = Palette.PINK), "google:1|primary", keys["google:1|primary"], defaults)
+        CalendarStyles.set(CalendarStyle(palette = Palette.RED), "google:1|old", defaults = defaults)
+        // CalDAV goes, EventKit still has 집.
+        CalendarStyles.remove(CALDAV, keys, defaults)
+        assertEquals(CalendarStyle(palette = Palette.TEAL), CalendarStyles.all(defaults)["apple:icloud:집"])
+        CalendarStyles.remove("google:1", keys, defaults)
+        assertEquals(listOf("apple:icloud:집"), CalendarStyles.all(defaults).keys.sorted())
+    }
+
+    // New event's calendar
+
     @Test fun theNewEventCalendarIsKeptByKey() {
         val keys = CalendarKey.keys(sources, accounts)
+        val defaults = MemoryDefaults()
+        SyncedSettings.set(SettingValue.Str(HOME), NewEventCalendar.PREFERRED_KEY, defaults, swiftDate(10.0))
+        NewEventCalendar.migrate(keys, defaults)
+        val migrated = SyncedSettings.snapshot(defaults)[NewEventCalendar.PREFERRED_KEY]!!
+        assertEquals(SettingValue.Str("apple:icloud:집"), migrated.value)
+        // Just after the old choice: a device still holding the id loses the tie, a newer choice still wins.
+        assertEquals(swiftDate(10.001), migrated.changedAt)
+        NewEventCalendar.migrate(keys, defaults)
+        assertEquals(migrated, SyncedSettings.snapshot(defaults)[NewEventCalendar.PREFERRED_KEY], "once moved, nothing changes")
+
         // Both engines have 집: the writable one is meant.
         val ek = "$EVENTKIT|EK-HOME"
         assertEquals(ek, NewEventCalendar.sourceID("apple:icloud:집", keys, listOf(ek)))
@@ -67,5 +140,26 @@ class CalendarKeyTest {
         // An id from an older app, and nothing chosen.
         assertEquals("google:1|primary", NewEventCalendar.sourceID("google:1|primary", emptyMap(), emptyList()))
         assertNull(NewEventCalendar.sourceID(null, keys, listOf(ek)))
+    }
+
+    // Sync format
+
+    @Test fun writesAndReadsKeyedSettings() {
+        val date = SyncFormatTest.date
+        val keyed = SyncFile(SyncFormatTest.file.device, SyncSnapshot(settings = mapOf(
+            NewEventCalendar.PREFERRED_KEY to SyncSetting(SettingValue.Str("google:me@example.com:업무"), date),
+            "calendarStyles|apple:icloud:집" to SyncSetting(SettingValue.Style(CalendarStyle(Palette.TEAL, "#3366CC", MarkShape.DIAMOND)), date),
+            "calendarStyles|apple:reminders:장보기" to SyncSetting(null, date),
+        )))
+        val fixture = SyncFormatTest.fixture("sync-format3/settings-keys.json")
+        assertEquals(fixture.toString(Charsets.UTF_8), keyed.encoded().toString(Charsets.UTF_8))
+        val file = (SyncFile.decode(fixture) as SyncFile.Contents.File).file
+        assertEquals(3, file.format)
+        assertEquals(keyed.data.sorted, file.data)
+
+        val defaults = MemoryDefaults()
+        SyncedSettings.apply(file.data.settings, defaults)
+        assertEquals(mapOf("apple:icloud:집" to CalendarStyle(Palette.TEAL, "#3366CC", MarkShape.DIAMOND)), CalendarStyles.all(defaults))
+        assertEquals("google:me@example.com:업무", defaults[NewEventCalendar.PREFERRED_KEY])
     }
 }
