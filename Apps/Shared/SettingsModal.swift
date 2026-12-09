@@ -1,13 +1,21 @@
 import AuthenticationServices
+#if os(macOS)
 import ServiceManagement
+#endif
 import SwiftUI
 import SimplifyKit
 
 /// Settings as a box floating over the dimmed window: a menu on the left (계정 · 캘린더 · 일반), the
-/// chosen page on the right. ×, esc or a click outside the box closes it.
+/// chosen page on the right. ×, esc or a click outside the box closes it. The iPad's wide screen
+/// shows the same box; its memo sync is the phone's (`SyncRows`), and the Mac's own rows (theme,
+/// format bar, Apple 메모, login item, reminders) stay on the Mac.
 struct SettingsModal: View {
     let model: AppModel
     let calendars: CalendarController
+    #if !os(macOS)
+    let sync: PhoneSync
+    let memos: PhoneMemos
+    #endif
     @Environment(\.webAuthenticationSession) private var webAuth
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
@@ -20,6 +28,7 @@ struct SettingsModal: View {
     /// Accounts whose calendars are folded away on the calendars page.
     @State private var folded: Set<CalendarController.Account.ID> = []
 
+    #if os(macOS)
     /// `intro` opens straight on an account kind's connect page, `page` on another menu (the snapshot uses both).
     init(model: AppModel, calendars: CalendarController, intro: CalendarProviderKind? = nil, page: Page = .accounts) {
         self.model = model
@@ -27,6 +36,24 @@ struct SettingsModal: View {
         _intro = State(initialValue: intro)
         _page = State(initialValue: page)
     }
+    #else
+    init(model: AppModel, calendars: CalendarController, sync: PhoneSync, memos: PhoneMemos) {
+        self.model = model
+        self.calendars = calendars
+        self.sync = sync
+        self.memos = memos
+    }
+    #endif
+
+    /// The device the settings are on, in the box's words.
+    private static var here: String { thisDevice }
+
+    /// Reminders are the Mac's own accounts.
+    #if os(macOS)
+    private static let noAccounts = "아직 연결한 계정이 없어요. Google·iCloud 계정이나 이 Mac의 미리알림을 추가하면 그 일정이 달력에 보여요."
+    #else
+    private static let noAccounts = "아직 연결한 계정이 없어요. Google·iCloud 계정을 추가하면 그 일정이 달력에 보여요."
+    #endif
 
     enum Page { case accounts, calendars, general }
 
@@ -47,8 +74,13 @@ struct SettingsModal: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .overlay { if let account = confirming { confirmDisconnect(account) } }
+        #if DEBUG && targetEnvironment(simulator)
+        .task { if PhoneSample.shot == "wide-general" { page = .general } }
+        #endif
+        #if os(macOS)
         // A colour wheel left open would go on recolouring a calendar nobody is looking at.
         .onDisappear { ColorWheel.shared.release() }
+        #endif
     }
 
     /// The largest the settings box grows, and the least room it leaves around itself.
@@ -145,10 +177,12 @@ struct SettingsModal: View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: Metrics.spaceL) {
             SectionRule("모양")
+            #if os(macOS)
             settingRow("테마", note: "시스템을 고르면 Mac의 밝은 모드·어두운 모드를 따라가요.") {
                 SegmentedTabs(AppModel.Theme.allCases.map { ($0, $0.label) }, selection: $model.theme)
                     .accessibilityLabel("테마")
             }
+            #endif
             HStack(spacing: Metrics.spaceL) {
                 Toggle(isOn: $model.showsPatterns) {
                     labelled("색과 함께 패턴도 표시", note: "캘린더마다 모양을 함께 그려요. 모양은 왼쪽 캘린더에서 캘린더마다 골라요.")
@@ -193,6 +227,8 @@ struct SettingsModal: View {
                 newEventCalendarMenu
             }
 
+            // Reminders are the Mac's own accounts.
+            #if os(macOS)
             SectionRule("미리알림").padding(.top, Metrics.spaceM)
             Toggle(isOn: Binding(get: { calendars.showsCompletedReminders }, set: { calendars.showsCompletedReminders = $0 })) {
                 labelled("완료된 미리알림 보기", note: "끄면 완료한 미리알림은 달력에서 빠져요. 켜면 줄을 그어 보여 줘요.")
@@ -211,6 +247,11 @@ struct SettingsModal: View {
 
             SectionRule("시작").padding(.top, Metrics.spaceM)
             LoginItemRow()
+            #else
+            // Where memos and ToDos sync, as the phone's 설정 sets it.
+            SectionRule("메모·할 일 동기화").padding(.top, Metrics.spaceM)
+            SyncRows(sync: sync, memos: memos, calendars: calendars, calendar: model.calendar)
+            #endif
         }
     }
 
@@ -263,7 +304,7 @@ struct SettingsModal: View {
         VStack(alignment: .leading, spacing: Metrics.spaceL) {
             SectionRule("연결된 계정")
             if calendars.accounts.isEmpty {
-                Text("아직 연결한 계정이 없어요. Google·iCloud 계정이나 이 Mac의 미리알림을 추가하면 그 일정이 달력에 보여요.")
+                Text(Self.noAccounts)
                     .textStyle(.body)
                     .foregroundStyle(.inkSoft)
                     .padding(.vertical, Metrics.spaceM)
@@ -273,7 +314,7 @@ struct SettingsModal: View {
                 if account.id != calendars.accounts.last?.id { Rectangle().fill(.shade).frame(height: Metrics.line) }
             }
             HStack {
-                Text("로그인 정보는 이 Mac의 키체인에만 저장해요.").textStyle(.small).foregroundStyle(.inkSoft)
+                Text("로그인 정보는 \(Self.here)의 키체인에만 저장해요.").textStyle(.small).foregroundStyle(.inkSoft)
                 Spacer()
                 Button { isAddMenuOpen = true } label: {
                     Label("계정 추가", systemImage: "plus")
@@ -281,9 +322,15 @@ struct SettingsModal: View {
                 .buttonStyle(DrawnButtonStyle(active: isAddMenuOpen))
                 .fixedSize()
                 .inkMenu(isPresented: $isAddMenuOpen) {
+                    #if os(macOS)
                     [.item("Google") { intro = .google },
                      .item("iCloud") { intro = .icloud },
                      .item("미리알림 (이 Mac)", isEnabled: !calendars.accounts.contains { $0.provider == .reminders }) { intro = .reminders }]
+                    #else
+                    // As the phone's 계정 추가: Google needs this build's iOS sign-in, and reminders are the Mac's.
+                    [.item("Google", isEnabled: calendars.canUseGoogle) { intro = .google },
+                     .item("iCloud") { intro = .icloud }]
+                    #endif
                 }
             }
             .padding(.top, Metrics.spaceXs)
@@ -442,8 +489,12 @@ struct SettingsModal: View {
                     Spacer()
                     if CalendarController.isAccessDenial(message) {
                         Button("시스템 설정 열기") {
+                            #if os(macOS)
                             let pane = addingKind == .icloud ? "Privacy_Calendars" : "Privacy_Reminders"
                             openURL(URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!)
+                            #else
+                            openURL(URL(string: UIApplication.openSettingsURLString)!)
+                            #endif
                         }
                         .buttonStyle(DrawnButtonStyle(.text))
                     }
@@ -458,7 +509,7 @@ struct SettingsModal: View {
 
     @ViewBuilder private var googleIntro: some View {
         Text("Google 계정 연결").textStyle(.subheading)
-        Text("Google 캘린더 일정을 이 Mac으로 가져와요. 로그인은 Google 창에서 하고, Simplify는 암호를 보지 않아요.")
+        Text("Google 캘린더 일정을 \(thisDeviceTo) 가져와요. 로그인은 Google 창에서 하고, Simplify는 암호를 보지 않아요.")
         Text("Google 창에서 계정을 고르고 캘린더 접근을 허용해 주세요. 한 번 연결하면 다시 로그인하라고 하지 않아요.")
             .foregroundStyle(.inkSoft)
         HStack {
@@ -563,10 +614,10 @@ struct SettingsModal: View {
 extension SettingsModal {
     private func disconnectMessage(_ account: CalendarController.Account) -> String {
         switch account.provider {
-        case .google: "\(account.email)의 일정이 Simplify에서 사라지고, 이 Mac에 저장된 로그인 정보도 지워져요. Google 캘린더의 일정은 그대로 남아 있어요."
+        case .google: "\(account.email)의 일정이 Simplify에서 사라지고, \(Self.here)에 저장된 로그인 정보도 지워져요. Google 캘린더의 일정은 그대로 남아 있어요."
         case .icloud where CalendarController.isCalDAVICloud(account):
             (account.status == .needsReauth ? CalendarController.calDAVReconnectNotice + " " : "")
-                + "iCloud 캘린더의 일정이 Simplify에서 사라지고, 이 Mac에 저장된 앱 암호도 지워져요. iCloud의 일정은 그대로 남아 있어요."
+                + "iCloud 캘린더의 일정이 Simplify에서 사라지고, \(Self.here)에 저장된 앱 암호도 지워져요. iCloud의 일정은 그대로 남아 있어요."
         case .icloud: "iCloud 캘린더의 일정이 Simplify에서 사라져요. 캘린더 앱과 iCloud의 일정은 그대로 남아 있어요."
         case .reminders: "미리알림이 Simplify 달력에서 사라져요. 미리알림 앱의 항목은 그대로 남아 있어요."
         }
@@ -701,8 +752,10 @@ struct StylePop: View {
         .focused($focused)
         .onAppear {
             focused = true
+            #if os(macOS)
             // The wheel left open for another calendar stops sending to it.
             ColorWheel.shared.release(unless: sourceID)
+            #endif
         }
         .onKeyPress(.leftArrow) { step(-1) }
         .onKeyPress(.rightArrow) { step(1) }
@@ -712,7 +765,11 @@ struct StylePop: View {
             pick(choices[cursor], source: source)
             return .handled
         }
+        #if os(macOS)
         .onExitCommand(perform: close)
+        #else
+        .onKeyPress(.escape) { close(); return .handled }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(source.name) 색과 모양")
     }
@@ -772,11 +829,14 @@ struct StylePop: View {
         case .autoColor: style.palette = nil; style.hex = nil
         case .palette(let palette): style.palette = palette; style.hex = nil
         case .wheel:
+            #if os(macOS)
             ColorWheel.shared.open(source.look.ink, for: sourceID) { hex in
                 guard var style = calendars.sources[sourceID]?.style else { return }
                 style.hex = hex
                 calendars.setStyle(sourceID, style)
             }
+            #endif
+            // The iPad's row is the system colour picker itself (`wheelRow`).
             return
         case .autoShape: style.shape = nil
         case .shape(let shape): style.shape = shape
@@ -833,6 +893,23 @@ struct StylePop: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
+    #if !os(macOS)
+    /// 다른 색: the system colour picker in place of the Mac's colour wheel.
+    private func wheelRow(_ source: CalendarController.Source) -> some View {
+        let chosen = Self.chosenColor(source) == .wheel
+        return ColorPicker(selection: Binding(get: { source.look.ink }, set: { color in
+            guard var style = calendars.sources[sourceID]?.style else { return }
+            style.hex = CalendarStyle.hex(color)
+            calendars.setStyle(sourceID, style)
+        }), supportsOpacity: false) {
+            Text(chosen ? "직접 고른 색 · 바꾸기" : "다른 색").textStyle(.small)
+        }
+        .padding(.horizontal, Metrics.spaceS)
+        .frame(width: Self.gridWidth, height: 28)
+        .overlay(Rectangle().strokeBorder(.shade, lineWidth: Metrics.line))
+        .overlay { if chosen { Rectangle().strokeBorder(.ink, lineWidth: 2).padding(-4) } }
+    }
+    #else
     /// 다른 색…, with the picked colour beside it once there is one.
     private func wheelRow(_ source: CalendarController.Source) -> some View {
         let chosen = Self.chosenColor(source) == .wheel
@@ -856,6 +933,7 @@ struct StylePop: View {
         .accessibilityLabel("다른 색")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
+    #endif
 
     private func name(of choice: Choice) -> String {
         switch choice {
@@ -870,6 +948,7 @@ struct StylePop: View {
 
 /// The system colour wheel for one calendar at a time. It stays open beside settings and sends
 /// every change, in sRGB, to whoever opened it last.
+#if os(macOS)
 @MainActor
 final class ColorWheel: NSObject {
     static let shared = ColorWheel()
@@ -989,7 +1068,10 @@ private struct NotesMirrorRow: View {
     }
 }
 
+#endif
+
 /// The square mark in front of an account: `G`, a cloud, a checklist.
+
 private struct ProviderIcon: View {
     let kind: CalendarProviderKind
 
@@ -1016,65 +1098,5 @@ private struct ErrorTag: View {
             Tag(text, color: Tokens.error, fill: .errorTint)
         }
         .foregroundStyle(Tokens.error)
-    }
-}
-
-/// The sync state in the toolbar, beside 새 일정. Quiet when fine; ink with a warning sign and
-/// clickable when an account needs signing in again.
-struct SyncStatusView: View {
-    let calendars: CalendarController
-    let openSettings: () -> Void
-
-    var body: some View {
-        switch calendars.status {
-        case .noAccounts:
-            Button(action: openSettings) { Label("캘린더 연결", systemImage: "plus") }
-                // No outline, as the panel switch beside it.
-                .buttonStyle(DrawnButtonStyle(.bare))
-        case .syncing:
-            HStack(spacing: Metrics.spaceS) {
-                ProgressView().controlSize(.mini)
-                Text("맞추는 중…")
-            }
-            .modifier(StatusText())
-        case .upToDate(let last):
-            Button(action: openSettings) {
-                Label("계정 \(calendars.accounts.count)개 · \(Self.syncedText(last))", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .contentShape(Rectangle())
-            .buttonStyle(FocusOnlyStyle())
-            .modifier(StatusText())
-        case .needsReauth(let email):
-            Button(action: openSettings) {
-                Label("\(email) 다시 연결 필요", systemImage: "exclamationmark.triangle")
-                    .underline()
-            }
-            .contentShape(Rectangle())
-            .buttonStyle(FocusOnlyStyle())
-            .modifier(StatusText(color: Tokens.error))
-        case .offline(let last):
-            Text("오프라인 · \(Self.syncedText(last))").modifier(StatusText())
-        case .failed(let email):
-            Button(action: openSettings) {
-                Label("\(email) 동기화 실패", systemImage: "exclamationmark.triangle").underline()
-            }
-            .contentShape(Rectangle())
-            .buttonStyle(FocusOnlyStyle())
-            .modifier(StatusText(color: Tokens.error))
-        }
-    }
-
-    /// `방금 맞춤` within a minute, otherwise `10:42에 맞춤`.
-    static func syncedText(_ date: Date?) -> String {
-        guard let date else { return "아직 맞추지 않음" }
-        if Date.now.timeIntervalSince(date) < 60 { return "방금 맞춤" }
-        return date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ko_KR"))) + "에 맞춤"
-    }
-
-    private struct StatusText: ViewModifier {
-        var color: Color = .inkSoft
-        func body(content: Content) -> some View {
-            content.textStyle(.meta).foregroundStyle(color)
-        }
     }
 }

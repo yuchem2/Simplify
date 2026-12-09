@@ -23,6 +23,19 @@ struct MemoTablePasteTests {
         #expect(pieces[2] == .lines("아래 글"))
     }
 
+    @Test func anHTMLTableIsReadByRowAndCell() throws {
+        let html = """
+        <html><head><style>td { color: red; }</style></head><body><meta charset="utf-8"><table><tr><th>항목</th><th>값</th></tr>
+        <tr><td><b>사과</b> &amp; 배</td><td>1,200<br>원</td></tr><tr><td>감</td></tr></table>&nbsp;</body></html>
+        """
+        let rows = try #require(MemoTablePaste.htmlTable(html))
+        #expect(texts(rows) == [["항목", "값"], ["사과 & 배", "1,200 원"], ["감", ""]])
+        #expect(MemoTablePaste.htmlTable("<p>표 없음</p>") == nil)
+        // Words around the table paste as words, not lost to the table.
+        #expect(MemoTablePaste.htmlTable("<p>위 글</p><table><tr><td>a</td><td>b</td></tr></table>") == nil)
+        #expect(MemoTablePaste.htmlTable("<table><tr><td>한 칸</td></tr></table>") == nil)
+    }
+
     @Test func markdownWithoutOuterPipesAndRaggedRows() throws {
         let pieces = try #require(MemoTablePaste.markdownPieces("a | b | c\n--- | --- | ---\n1 | 2\n**굵게** | *기울임* | ~~줄~~"))
         guard case .table(let rows) = pieces.first else { Issue.record("no table"); return }

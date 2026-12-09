@@ -11,8 +11,6 @@ struct SettingsPage: View {
     let sync: PhoneSync
     let memos: PhoneMemos
     @Environment(\.webAuthenticationSession) private var webAuth
-    @State private var pickingFolder = false
-    @State private var choosingDriveAccount = false
     @State private var addingICloud = false
     @State private var shownAccount: CalendarController.Account?
 
@@ -41,7 +39,7 @@ struct SettingsPage: View {
                     }
                     addRows
                     group("메모·할 일 동기화")
-                    syncRows
+                    SyncRows(sync: sync, memos: memos, calendars: calendars, calendar: model.calendar)
                     group("보기")
                     settingRow("주 시작 요일") {
                         SegmentedTabs([(1, "일"), (2, "월")], selection: $model.weekStart).font(.system(size: 13))
@@ -52,15 +50,6 @@ struct SettingsPage: View {
                 }
                 .padding(.bottom, Metrics.spaceXxxl)
             }
-        }
-        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { sync.use(url) }
-        }
-        .confirmationDialog("Google Drive에 쓸 계정", isPresented: $choosingDriveAccount, titleVisibility: .visible) {
-            ForEach(googleAccounts) { account in
-                Button(account.email) { useDrive((account.id, account.email)) }
-            }
-            Button("다른 계정으로 로그인") { useDrive(nil) }
         }
         .sheet(isPresented: $addingICloud) { ICloudSheet(calendars: calendars) }
         .sheet(item: $shownAccount) { account in AccountSheet(account: account, calendars: calendars) }
@@ -191,11 +180,51 @@ struct SettingsPage: View {
         }
     }
 
-    // MARK: Sync
+    // MARK: Parts
 
-    @ViewBuilder private var syncRows: some View {
+    private func group(_ title: String) -> some View {
+        Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.inkSoft)
+            .padding(.horizontal, Metrics.spaceXl).padding(.top, Metrics.spaceL).padding(.bottom, Metrics.spaceXs)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func settingRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack {
+            Text(title).font(.system(size: 15))
+            Spacer()
+            control()
+        }
+        .settingsRow()
+    }
+}
+
+/// 메모·할 일 동기화: off, an iCloud Drive folder or Google Drive, as one choice of three; the phone's
+/// 설정 and the iPad's settings box both show it.
+struct SyncRows: View {
+    let sync: PhoneSync
+    let memos: PhoneMemos
+    let calendars: CalendarController
+    let calendar: Calendar
+    @Environment(\.webAuthenticationSession) private var webAuth
+    @State private var pickingFolder = false
+    @State private var choosingDriveAccount = false
+
+    var body: some View {
+        Group { rows }
+            .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result { sync.use(url) }
+            }
+            .confirmationDialog("Google Drive에 쓸 계정", isPresented: $choosingDriveAccount, titleVisibility: .visible) {
+                ForEach(googleAccounts) { account in
+                    Button(account.email) { useDrive((account.id, account.email)) }
+                }
+                Button("다른 계정으로 로그인") { useDrive(nil) }
+            }
+    }
+
+    @ViewBuilder private var rows: some View {
         // Not while signing in: the sign-in finishing would connect Google Drive over what was picked.
-        radio("끄기", detail: "이 아이폰에만 둬요", isOn: !sync.isOn) { sync.disconnect() }
+        radio("끄기", detail: "\(thisDevice)에만 둬요", isOn: !sync.isOn) { sync.disconnect() }
             .disabled(sync.isSigningIn)
         radio("iCloud Drive", detail: iCloudDetail, isOn: sync.folderName != nil) { pickingFolder = true }
             .disabled(!memos.isSaved || sync.isSigningIn)
@@ -248,7 +277,7 @@ struct SettingsPage: View {
     private func syncDetail(_ name: String) -> String {
         if sync.isSyncing { return "\(name) · 맞추는 중…" }
         guard let last = sync.lastSyncedAt else { return name }
-        return "\(name) · \(DateText.shortClock(last, calendar: model.calendar))에 맞췄어요"
+        return "\(name) · \(DateText.shortClock(last, calendar: calendar))에 맞췄어요"
     }
 
     private var googleAccounts: [CalendarController.Account] { calendars.accounts.filter { $0.provider == .google } }
@@ -283,23 +312,6 @@ struct SettingsPage: View {
             Spacer()
         }
         .contentShape(Rectangle())
-    }
-
-    // MARK: Parts
-
-    private func group(_ title: String) -> some View {
-        Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.inkSoft)
-            .padding(.horizontal, Metrics.spaceXl).padding(.top, Metrics.spaceL).padding(.bottom, Metrics.spaceXs)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private func settingRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack {
-            Text(title).font(.system(size: 15))
-            Spacer()
-            control()
-        }
-        .settingsRow()
     }
 }
 
@@ -404,7 +416,7 @@ private struct StylePicker: View {
                         set(source) { $0.palette = palette; $0.hex = nil }
                     }
                 }
-                ColorPicker(selection: Binding(get: { source.look.ink }, set: { color in set(source) { $0.hex = Self.hex(color) } }),
+                ColorPicker(selection: Binding(get: { source.look.ink }, set: { color in set(source) { $0.hex = CalendarStyle.hex(color) } }),
                             supportsOpacity: false) {
                     Text(source.style.hex == nil ? "다른 색" : "직접 고른 색 · 바꾸기").font(.system(size: 13))
                 }
@@ -468,13 +480,6 @@ private struct StylePicker: View {
         calendars.setStyle(source.id, style)
     }
 
-    /// `#rrggbb` in sRGB, as the Mac's colour wheel sends.
-    private static func hex(_ color: Color) -> String {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
-        func byte(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
-        return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
-    }
 }
 
 /// Access to the iPhone's calendars, asked for once; the iCloud calendars it is signed in to come in
@@ -516,5 +521,16 @@ private struct ICloudSheet: View {
         .foregroundStyle(.ink)
         .presentationDetents([.medium])
         .presentationBackground(Color.paper)
+    }
+}
+
+extension CalendarStyle {
+    /// `#rrggbb` in sRGB, as the Mac's colour wheel sends: the system colour picker's choice, here
+    /// and in the iPad's settings box.
+    static func hex(_ color: Color) -> String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        func byte(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
     }
 }

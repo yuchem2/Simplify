@@ -258,6 +258,28 @@ public enum MemoTablePaste {
         String(UUID().uuidString.prefix(8)).lowercased()
     }
 
+    /// The first `<table>`'s cells as words, row by row. For where no `NSTextTable` reads HTML
+    /// (the iPhone and iPad); a cell keeps only its letters. Nil without a table of two columns or more,
+    /// or with words outside the table (colspan and nested tables are not read either).
+    public static func htmlTable(_ html: String) -> [[Cell]]? {
+        guard let table = html.firstMatch(of: /(?is)<table\b.*?<\/table>/) else { return nil }
+        // Words around the table (a web page's paragraphs) would be lost: those paste as words.
+        var outside = html
+        outside.removeSubrange(table.range)
+        outside = outside.replacing(/(?is)<(head|style|script)\b.*?<\/\1\s*>|<!--.*?-->/, with: "").replacing(/<[^>]+>/, with: "")
+        guard outside.replacingOccurrences(of: "&nbsp;", with: " ").allSatisfy(\.isWhitespace) else { return nil }
+        let rows = String(table.0).matches(of: /(?is)<tr\b.*?<\/tr>/).map { row in
+            String(row.0).matches(of: /(?is)<t[dh]\b[^>]*>(.*?)<\/t[dh]>/).map { cell in
+                var words = String(cell.1).replacing(/(?i)<br\s*\/?>|<\/p>/, with: " ").replacing(/<[^>]+>/, with: "")
+                for (entity, letter) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
+                    words = words.replacingOccurrences(of: entity, with: letter)
+                }
+                return Cell(words.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            }
+        }
+        return tidy(rows.filter { !$0.isEmpty })
+    }
+
     // MARK: A memo's own pieces
 
     /// The letters hold a table's rows rather than words inside one cell: a tab that splits a

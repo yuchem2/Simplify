@@ -2,11 +2,12 @@ import SwiftUI
 import SimplifyKit
 
 /// The drawn pop over the panel: 가져오기, the memo's `[[` search, ⌘⇧T's periods, and a day to
-/// pass to. A click outside or Esc closes it.
+/// pass to. A click outside or Esc closes it. The memo's own pops (`[[`, ⌘⇧T, ⌘K) are the Mac's
+/// editor's; the iPad's editor asks in its own way.
 struct PanelPopLayer: View {
     let model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
     @State private var height: CGFloat = 0
 
     var body: some View {
@@ -23,7 +24,11 @@ struct PanelPopLayer: View {
                         .floatingFrame()
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                         .padding(.top, top(for: pop, in: geo))
+                        #if os(macOS)
                         .onExitCommand { close() }
+                        #else
+                        .onKeyPress(.escape) { close(); return .handled }
+                        #endif
                 }
             }
         }
@@ -49,6 +54,7 @@ struct PanelPopLayer: View {
         switch pop {
         case .importer(let period):
             ImportPop(period: period, model: model, memos: memos, close: close)
+        #if os(macOS)
         case .search(let offset, _):
             SearchPop(offset: offset, memos: memos)
         case .makeTodos(let lines):
@@ -61,15 +67,20 @@ struct PanelPopLayer: View {
                     memos.todos.pop = .pickDay(.makeTodos(lines: lines))
                 }
             }
-        case .pickDay(let purpose):
-            DayPop(purpose: purpose, model: model, calendars: calendars, memos: memos, close: close)
         case .link(let location, let length, let address):
             LinkPop(draft: memos.draft, location: location, length: length, address: address, close: close)
+        #else
+        case .search, .makeTodos, .link:
+            EmptyView()
+        #endif
+        case .pickDay(let purpose):
+            DayPop(purpose: purpose, model: model, calendars: calendars, memos: memos, close: close)
         }
     }
 
     /// Closed without a pick: a typed `[[` comes back.
     private func close() {
+        #if os(macOS)
         if case .search(let offset, let typed) = memos.todos.pop {
             memos.todos.pop = nil
             memos.draft.cancelSearch(at: offset, typed: typed)
@@ -80,6 +91,9 @@ struct PanelPopLayer: View {
         } else {
             memos.todos.pop = nil
         }
+        #else
+        memos.todos.pop = nil
+        #endif
     }
 }
 
@@ -166,13 +180,13 @@ private struct PopFoot<Content: View>: View {
 private struct ImportPop: View {
     let period: Period
     let model: AppModel
-    let memos: MemoBook
+    let memos: PanelMemos
     let close: () -> Void
     @State private var todos: [TodoItem]
-    @State private var lines: [MemoBook.FoundLine]
+    @State private var lines: [Memos.FoundLine]
     @State private var picked: Set<String> = []
 
-    init(period: Period, model: AppModel, memos: MemoBook, close: @escaping () -> Void) {
+    init(period: Period, model: AppModel, memos: PanelMemos, close: @escaping () -> Void) {
         self.period = period
         self.model = model
         self.memos = memos
@@ -222,7 +236,7 @@ private struct ImportPop: View {
         Text(text).textStyle(.small).foregroundStyle(.inkSoft).padding(.horizontal, Metrics.spaceM).padding(.vertical, Metrics.spaceXs)
     }
 
-    private func lineKey(_ found: MemoBook.FoundLine) -> String {
+    private func lineKey(_ found: Memos.FoundLine) -> String {
         "\(found.note.uuidString):\(found.line.line)"
     }
 
@@ -251,13 +265,14 @@ private struct ImportPop: View {
     }
 }
 
+#if os(macOS)
 // MARK: - [[
 
 /// Finds a ToDo to put in the memo as a chip. ↵ puts the highlighted one; ⌘↵ makes a new ToDo
 /// from the words typed, filed under the memo's own period.
 private struct SearchPop: View {
     let offset: Int
-    let memos: MemoBook
+    let memos: PanelMemos
     @State private var query = ""
     @State private var highlighted = 0
     @FocusState private var focused: Bool
@@ -396,6 +411,7 @@ private struct TargetPop: View {
         .selectableRow(chosen: isOn, inset: 0)
     }
 }
+#endif
 
 // MARK: - 다른 날짜…
 
@@ -404,7 +420,7 @@ private struct DayPop: View {
     let purpose: PanelPop.DayPurpose
     let model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
     let close: () -> Void
     @State private var day = Date.now
 
@@ -444,7 +460,10 @@ private struct DayPop: View {
         close()
         switch purpose {
         case .pass(let entry, _): memos.todos.pass(entry, to: target)
-        case .makeTodos(let lines): memos.draft.makeTodos(fromLines: lines, in: target)
+        case .makeTodos(let lines):
+            #if os(macOS)
+            memos.draft.makeTodos(fromLines: lines, in: target)
+            #endif
         }
     }
 }

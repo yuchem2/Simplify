@@ -119,7 +119,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.yoom.simplify.widgets
 
-  # The iPhone app (docs/MOBILE_SCREENS.md). iPhone only; same stores and sync format as the Mac.
+  # The iPhone and iPad app (docs/MOBILE_SCREENS.md); same stores and sync format as the Mac. An iPad
+  # at least as wide as the Mac window's narrowest shows the Mac's screen (Apps/Shared/MainView).
   SimplifyiOS:
     type: application
     platform: iOS
@@ -143,7 +144,9 @@ targets:
         GoogleClientID: $(GOOGLE_IOS_CLIENT_ID)
         NSCalendarsFullAccessUsageDescription: iCloud 캘린더의 일정을 달력에 보여 주고, 여기서 고친 일정을 캘린더 앱에 저장하려고 해요.
         UILaunchScreen: {}
+        # The phone stays upright; the iPad turns every way and shares its screen (split view).
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # simplify://day|calendar|memo|todo/yyyy-MM-dd (AppLink); the widgets link to them.
         CFBundleURLTypes:
           - CFBundleURLName: dev.yoom.simplify.day
@@ -157,7 +160,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.yoom.simplify.ios
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         # iOS groups must start with group.; the Mac's team-prefixed id is not accepted there.
         APP_GROUP_ID: group.dev.yoom.simplify
 
@@ -185,7 +188,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.yoom.simplify.ios.widgets
-        TARGETED_DEVICE_FAMILY: "1"
+        # The app's families: an extension the iPad cannot run is left out of the iPad install.
+        TARGETED_DEVICE_FAMILY: "1,2"
         APP_GROUP_ID: group.dev.yoom.simplify
 
 schemes:

@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 import SimplifyKit
 
 /// The phone's memos: the period's tabs, the open memo (`MemoSession`, which holds the rules that
@@ -28,6 +29,8 @@ final class PhoneMemos {
     private(set) var revision = 0
     /// A short word under the memo (an edit that was turned back, a save that failed).
     var notice: String?
+    /// A memo is being written (its editor is up): the iPad's calendar leaves it the keys, and its rule thickens.
+    var isWriting = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// Called after this phone changes the store, so other devices can be told (`PhoneSync`).
     @ObservationIgnored var onLocalChange: (() -> Void)? {
@@ -62,6 +65,26 @@ final class PhoneMemos {
     private var context: ModelContext { session.context }
 
     func has(_ period: Period) -> Bool { keys.contains(period.key) }
+
+    /// The period a note belongs to, for "10월 23일 메모" under a ToDo made from it.
+    func period(ofNote id: UUID, calendar: Calendar) -> Period? {
+        guard let note = try? Memos.note(id: id, in: context) else { return nil }
+        return Memos.period(of: note, calendar: calendar)
+    }
+
+    /// The name a memo goes by beside its period (`11월 4일 · 회의록`); nil for a period's one memo
+    /// without a name of its own, as on the Mac.
+    func label(ofNote id: UUID, calendar: Calendar) -> String? {
+        guard let period = period(ofNote: id, calendar: calendar) else { return nil }
+        let tabs = tabs(for: period)
+        if tabs.count == 1, tabs[0].name == Self.periodName(period.scope) { return nil }
+        return tabs.first { $0.id == id }?.name
+    }
+
+    /// Opens `id` among `period`'s memos (a ToDo's 메모 열기); the period's memo page opens on it.
+    func choose(_ id: UUID?, in period: Period) {
+        open(period, note: id)
+    }
 
     /// Memos in `period`, for 메모 n개.
     func count(in period: Period) -> Int {
@@ -126,6 +149,8 @@ final class PhoneMemos {
     /// open memo goes with its letters, and the one before it opens.
     func delete(_ id: UUID) {
         beginChange()
+        confirmingDelete = nil
+        if renaming == id { renaming = nil }
         let wasOpen = id == noteID
         if wasOpen { stopSaveTimer() }
         guard session.delete(id) else {
@@ -205,6 +230,86 @@ final class PhoneMemos {
         if session.noteID != before { revision += 1 }
         onLocalChange?()
         opened()
+    }
+
+    // MARK: The iPad panel's tabs and headers (the Mac's `MemoTabsRow`, as its `MemoDraft` asks)
+
+    /// The memo whose name is being changed in its tab, and the name as typed.
+    var renaming: UUID?
+    var renameText = ""
+    /// 메모 지우기 being asked in the panel, for a memo with words.
+    var confirmingDelete: UUID?
+    /// The name the renamed tab showed, so a memo going by its period's name does not take it.
+    @ObservationIgnored private var renamedFrom = ""
+    /// Takes the keyboard from the editor; the panel's memo moves elsewhere (the layout switch).
+    @ObservationIgnored var resignEditor: (() -> Void)?
+    /// The Mac's tabs ask the book behind the draft; here they are one.
+    var book: PhoneMemos { self }
+
+    /// Opens another memo of the open period.
+    func select(_ id: UUID?) {
+        guard id != noteID else { return }
+        if renaming != nil { commitRename(toBody: false) }
+        confirmingDelete = nil
+        choose(id)
+    }
+
+    /// `+ 새 메모`: a new memo, its name in its tab ready to change.
+    func newMemo() {
+        if renaming != nil { commitRename(toBody: false) }
+        confirmingDelete = nil
+        let before = noteID
+        create()
+        if let id = noteID, id != before { startRenaming(id) }
+    }
+
+    /// 메모 지우기: straight away for a memo with no words, otherwise asked in the panel first.
+    func askToDelete(_ id: UUID) {
+        if asksToDelete(id) { confirmingDelete = id } else { delete(id) }
+    }
+
+    /// Starts changing memo `id`'s name in its tab; the empty memo of a period with none (`id`
+    /// nil) is made first.
+    func startRenaming(_ id: UUID?) {
+        guard let period else { return }
+        guard let id else {
+            flush()
+            if let noteID { startRenaming(noteID) } else { newMemo() }
+            return
+        }
+        if id != noteID { choose(id) }
+        renamedFrom = tabs(for: period).first { $0.id == id }?.name ?? Memos.defaultName
+        renameText = renamedFrom
+        renaming = id
+    }
+
+    /// Return or the name losing focus: the name as typed (`rename`). The phone's editor takes the
+    /// keyboard by its own tap, so `toBody` asks nothing more here.
+    func commitRename(toBody: Bool) {
+        guard let id = renaming else { return }
+        renaming = nil
+        rename(id, to: renameText, shown: renamedFrom)
+    }
+
+    /// Esc: the name as it was.
+    func cancelRename() {
+        renaming = nil
+    }
+
+    /// Drags memo `id` to `index` among its period's tabs (counted before the move, `Memos.move`).
+    func move(_ id: UUID, to index: Int) {
+        guard (try? Memos.move(id, to: index, in: context)) == true else { return }
+        revision += 1
+        onLocalChange?()
+    }
+
+    func canMove(_ id: UUID?) -> Bool { id.map(canMove) ?? false }
+
+    /// Another memo's letters as stored, for 모아 보기; nil for one that cannot be read.
+    func shownText(note id: UUID?) -> AttributedString? {
+        guard let id else { return AttributedString() }
+        if id == noteID { return isUnreadable ? nil : text }
+        return ((try? Memos.note(id: id, in: context)) ?? nil).flatMap { MemoText.decodeIfReadable($0.body) }
     }
 
     /// After another memo opened: a fresh caret, and a chip redrawn on opening saved soon.
@@ -730,9 +835,11 @@ final class PhoneMemos {
 
     /// The caret's line becomes a ToDo of this period and a chip standing for it (⌘⇧T on the Mac).
     /// The memo is saved first and the line read after (`MemoSession.makeTodo`).
-    func makeTodo() {
+    /// `target`: another period than the memo's own for the new ToDo (its week or month, as the
+    /// Mac's ⌘⇧T offers).
+    func makeTodo(in target: Period? = nil) {
         beginChange()
-        guard inStep(), let period else { return }
+        guard inStep(), let period = target ?? period else { return }
         stopSaveTimer()
         // The memo it is in, known after the save (a period's first memo is made by it).
         let result = session.makeTodo(caret: selectedRange.location) { [todos] title, noteID in
@@ -745,6 +852,39 @@ final class PhoneMemos {
         case .emptyLine: notice = "할 일로 만들 줄에 먼저 적어 주세요."
         case .locked: notice = "표·수식·첨부가 있는 줄은 할 일로 만들 수 없어요."
         case .notNow: if session.isDirty { saveFailedHere() }
+        }
+    }
+
+    /// 할 일 가져오기…, as the Mac's `[[`: a ToDo's chip at the caret, then a space.
+    func insertChip(_ id: UUID) {
+        beginChange()
+        guard let item = todos.item(id) else { return }
+        var piece = MemoChips.chip(id: item.id, title: item.title, isDone: item.isDone)
+        piece.append(AttributedString(" "))
+        let location = selectedRange.location
+        apply(unlocked: true) { text in
+            let offset = Self.characters(before: location, in: text)
+            text.insert(piece, at: text.characters.index(text.startIndex, offsetBy: offset))
+            let after = text.characters.index(text.startIndex, offsetBy: offset + piece.characters.count)
+            selectedRange = NSRange(location: Self.utf16(after, in: text), length: 0)
+        }
+    }
+
+    /// 시각 넣기, as the Mac's ⌃⌘T: `11.03 14:25 ` at the front of the caret's line, or on a new
+    /// line under it when the line has words. A week or month memo names today, or its first day
+    /// when today is outside it.
+    func insertTime(now: Date = .now) {
+        beginChange()
+        guard let period else { return }
+        let calendar = period.calendar
+        let day = MemoTimeline.stampDay(for: period, today: calendar.startOfDay(for: now), chosen: period.start)
+        let stamp = MemoTimeline.stamp(day: day, now: now, calendar: calendar)
+        let location = selectedRange.location
+        apply { text in
+            let put = MemoTimeline.insertion(in: String(text.characters), caret: Self.characters(before: location, in: text), stamp: stamp)
+            text.insert(AttributedString(put.text), at: text.characters.index(text.startIndex, offsetBy: put.offset))
+            let after = text.characters.index(text.startIndex, offsetBy: min(put.caretAfter, text.characters.count))
+            selectedRange = NSRange(location: Self.utf16(after, in: text), length: 0)
         }
     }
 
@@ -806,6 +946,115 @@ final class PhoneMemos {
             if let after = MemoTableEditing.perform(action, in: &text, selection: selection) { selectedRange = after }
         }
         caretInTable = isInTableNow
+    }
+
+    /// 표를 글로 바꾸기, as the Mac's: the caret's table's rows lose their mark; the letters stay,
+    /// lines of tab-split words.
+    func tableToText() {
+        beginChange()
+        guard let caret = Range(NSRange(location: selectedRange.location, length: 0), in: text)?.lowerBound else { return }
+        apply(unlocked: true) { text in
+            let lines = MemoTodoLines.lines(in: text)
+            func id(_ line: Range<AttributedString.Index>) -> String? { line.isEmpty ? nil : text.runs[line.lowerBound][MemoAttributes.Table.self] }
+            guard let here = lines.firstIndex(where: { $0.lowerBound <= caret && caret <= $0.upperBound }), let table = id(lines[here]) else { return }
+            var first = here, last = here
+            while first > 0, id(lines[first - 1]) == table { first -= 1 }
+            while last + 1 < lines.count, id(lines[last + 1]) == table { last += 1 }
+            text[RangeSet(lines[first...last])][MemoAttributes.Table.self] = nil
+        }
+        caretInTable = isInTableNow
+    }
+
+    // MARK: Tables through the clipboard (the Mac's `MemoTableClipboard`)
+
+    /// The clipboard as this memo's own copy last left it: its words paste back as words, never
+    /// read again as a grid (a memo's tab-aligned lines are not a table).
+    @ObservationIgnored var ownCopy: Int?
+
+    /// What copy or cut puts on the clipboard with a table's rows picked: tab-split words
+    /// (spreadsheets take them as cells), HTML with a `<table>` (the 메모 app, Pages, the web) and
+    /// the memo's own letters, which paste back here whole. Nil when no table is picked, for the
+    /// text view's own copy.
+    func tableClip() -> [String: Any]? {
+        guard let range = Range(selectedRange, in: text) else { return nil }
+        let piece = AttributedString(text[range])
+        guard MemoTablePaste.holdsTable(piece) else { return nil }
+        var item: [String: Any] = [UTType.utf8PlainText.identifier: MemoAttachments.plainText(piece)]
+        // Marked UTF-8: an HTML reader that is not told reads Latin-1, and Korean breaks.
+        if let html = NotesHTML.fragment(piece) { item[UTType.html.identifier] = "<meta charset=\"utf-8\">" + html }
+        if let data = MemoTablePaste.clip(piece) { item[MemoTablePaste.pasteboardType] = data }
+        return item
+    }
+
+    /// Paste with a table on the clipboard, first that fits: the memo's own letters; a table in
+    /// HTML (the 메모 app, Excel, Numbers, Google Sheets, web pages); a Markdown table; lines split
+    /// by tabs that form a grid. False for anything else, which pastes as the text view always has.
+    func pasteTable() -> Bool {
+        let board = UIPasteboard.general
+        let letters: AttributedString
+        if let data = board.data(forPasteboardType: MemoTablePaste.pasteboardType), let own = MemoTablePaste.unclip(data), MemoTablePaste.holdsTable(own) {
+            letters = own
+        } else if board.changeCount == ownCopy {
+            return false
+        } else if let pieces = Self.tablePieces(board) {
+            letters = MemoTablePaste.memoText(pieces)
+        } else {
+            return false
+        }
+        putTable(letters)
+        return true
+    }
+
+    private static func tablePieces(_ board: UIPasteboard) -> [MemoTablePaste.Piece]? {
+        if let html = board.data(forPasteboardType: UTType.html.identifier).map({ String(decoding: $0, as: UTF8.self) }),
+           let rows = MemoTablePaste.htmlTable(html) {
+            return [.table(rows)]
+        }
+        guard let words = board.string else { return nil }
+        if let pieces = MemoTablePaste.markdownPieces(words) { return pieces }
+        return MemoTablePaste.tabGrid(words).map { [.table($0)] }
+    }
+
+    /// Table rows going in on lines of their own: at the caret, or under the caret's table when it
+    /// is in one (a table never splits another).
+    private func putTable(_ letters: AttributedString) {
+        beginChange()
+        let picked = Self.keepingLocks(selectedRange, in: text)
+        apply(unlocked: true) { text in
+            guard let range = Range(picked, in: text) else { return }
+            let lines = MemoTodoLines.lines(in: text)
+            func table(_ line: Range<AttributedString.Index>) -> String? { line.isEmpty ? nil : text.runs[line.lowerBound][MemoAttributes.Table.self] }
+            var place = range
+            var before = false, after = false
+            if let here = lines.firstIndex(where: { $0.lowerBound <= range.lowerBound && range.lowerBound <= $0.upperBound }) {
+                if let id = table(lines[here]) {
+                    var last = here
+                    while last + 1 < lines.count, table(lines[last + 1]) == id { last += 1 }
+                    place = lines[last].upperBound..<lines[last].upperBound
+                    before = true
+                } else {
+                    before = range.lowerBound > lines[here].lowerBound
+                    let end = lines.last { $0.lowerBound <= range.upperBound && range.upperBound <= $0.upperBound }?.upperBound ?? range.upperBound
+                    after = range.upperBound < end
+                }
+            }
+            var added = letters
+            if before { added = AttributedString("\n") + added }
+            if after { added += AttributedString("\n") }
+            let start = Self.utf16(place.lowerBound, in: text)
+            text.replaceSubrange(place, with: added)
+            selectedRange = NSRange(location: start + String(added.characters).utf16.count - (after ? 1 : 0), length: 0)
+        }
+    }
+
+    /// Picked letters that typing may not replace (a formula, an attached file, a table's rows):
+    /// what goes in goes after them instead of over them, as `MemoLocks` keeps them from typing.
+    static func keepingLocks(_ picked: NSRange, in text: AttributedString) -> NSRange {
+        guard picked.length > 0, let range = Range(picked, in: text) else { return picked }
+        let piece = AttributedString(text[range])
+        let locked = piece.runs.contains { $0[MemoAttributes.Math.self] == true || $0[MemoAttributes.Attachment.self] != nil || $0[MemoAttributes.Table.self] != nil }
+            || String(piece.characters).split(separator: "\n").contains { MemoMath.displayLaTeX($0) != nil }
+        return locked ? NSRange(location: NSMaxRange(picked), length: 0) : picked
     }
 
     /// The caret's table's columns, for 열 지우기 (two are the least).

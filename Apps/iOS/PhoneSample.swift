@@ -24,6 +24,35 @@ enum PhoneSample {
         }
     }
 
+    /// The iPad's wide screen on 12월 7일: `wide` as it opens, `wide-event` (an event's details),
+    /// `wide-editor` (a new event), `wide-scope` (how far a change reaches), `wide-write` (the
+    /// panel's memo being written, DayPanel), `wide-all` (모아 보기),
+    /// `wide-settings` and `wide-general` (the settings box on 계정 or 일반).
+    @MainActor static func openWide(_ model: AppModel, calendars: CalendarController) async {
+        guard let shot, shot.hasPrefix("wide") else { return }
+        let day = model.calendar.date(from: DateComponents(year: 2026, month: 12, day: 7))!
+        model.select(day)
+        // Remembered in the simulator's defaults, so every shot sets it.
+        model.memoLayout = shot == "wide-all" ? .all : .one
+        // The events are read in once the month shows.
+        try? await Task.sleep(for: .seconds(1.5))
+        guard let occurrence = calendars.slots[day]?.dropFirst().first?.occurrence else { return }
+        let anchor = EventAnchor.row(occurrence.id, day: day, in: .panel)
+        switch shot {
+        case "wide-event":
+            model.openEvent(occurrence, day: day, anchor: anchor, calendars: calendars)
+        case "wide-editor":
+            model.newEvent(on: day, calendars: calendars)
+        case "wide-settings", "wide-general":
+            model.isSettingsOpen = true
+        case "wide-scope":
+            model.openEvent(occurrence, day: day, anchor: anchor, calendars: calendars)
+            model.edit(occurrence, calendars: calendars)
+            model.popover?.question = .saveScope
+        default: break
+        }
+    }
+
     static func seed(diary: ModelContainer, cache: ModelContainer, calendar: Calendar) {
         let context = ModelContext(cache)
         guard ((try? context.fetchCount(FetchDescriptor<CalendarAccount>())) ?? 1) == 0 else { return }

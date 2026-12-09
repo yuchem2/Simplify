@@ -58,7 +58,7 @@ ios
 **기술 제약**
 - SwiftUI, macOS 26 이상. 공통 코드는 `Packages/SimplifyKit`(macOS·iOS 26), 프로젝트는 XcodeGen(`project.yml`)으로 만들어요.
 - 메모·할 일은 앱 자체 저장(SwiftData)이에요. 유료 Apple Developer 계정이 없어서 CloudKit 대신 사용자가 고른 iCloud Drive 폴더로 기기끼리 맞춰요(9단계). CloudKit 규칙에 맞춰 두어서 나중에 CloudKit으로 옮길 수 있어요. 오래 쌓인 지움 표시를 정리하는 일은 나중에 정해요.
-- macOS가 기준이고, iOS는 같은 데이터와 디자인으로 뒤따라 추가해 나가요(사용자 확인). 공통 코드는 이미 iOS도 대상으로 둬요.
+- macOS가 기준이고, iOS는 같은 데이터와 디자인으로 뒤따라 추가해 나가요(사용자 확인). 공통 코드는 이미 iOS도 대상으로 둬요. iPad는 창이 Mac 창의 가장 좁은 너비(790pt) 이상이면 Mac 화면을 같은 코드로 보여 주고, 좁으면 휴대폰 화면이에요(docs/MOBILE_SCREENS.md §8).
 - Platform 값: 이 스키마에는 macOS 값이 없어서 Apple 네이티브(SwiftUI)에 가장 가까운 `ios` 로 적었어요. 실제 첫 플랫폼은 macOS이고 HIG도 macOS 기준으로 읽어요.
 
 **용어**

@@ -286,33 +286,6 @@ extension MemoDraft {
     }
 }
 
-/// Where ⌘⇧T and the right-click menu offer to file new ToDos, from the memo's own period: the
-/// day, its week and its month (a week's memo starts at its week).
-enum TodoTargets {
-    struct Target: Identifiable {
-        var name: String
-        var detail: String
-        var period: Period
-        var id: String { period.key }
-    }
-
-    static func choices(for memo: Period) -> [Target] {
-        let calendar = memo.calendar
-        var result: [Target] = []
-        if memo.scope == .day {
-            let c = calendar.dateComponents([.month, .day], from: memo.start)
-            result.append(Target(name: "이날", detail: "\(c.month!)월 \(c.day!)일", period: memo))
-        }
-        if memo.scope != .month {
-            let week = Period(containing: memo.start, scope: .week, calendar: calendar)
-            result.append(Target(name: "이번 주", detail: week.title, period: week))
-        }
-        let month = Period(containing: memo.start, scope: .month, calendar: calendar)
-        result.append(Target(name: "이번 달", detail: "\(calendar.component(.month, from: month.start))월", period: month))
-        return result
-    }
-}
-
 /// The memo box's right-click menu and ⌘⇧T. SwiftUI's text editor has no way to add items to
 /// its own menu, so a right-click inside the box opens this ink menu instead: the ToDo items, then
 /// cut, copy, paste and the formats. It works on the selection as it is, so lines are picked first. The editor's own

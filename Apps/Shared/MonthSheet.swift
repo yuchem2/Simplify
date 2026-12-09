@@ -6,7 +6,7 @@ import SimplifyKit
 struct MonthSheet: View {
     let model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
     /// The sheet holds keyboard focus so the arrow keys move the chosen day.
     @FocusState private var focused: Bool
 
@@ -76,7 +76,7 @@ struct MonthSheet: View {
         }
         .padding(.horizontal, Self.sheetPadding)
         .padding(.bottom, Metrics.spaceXxl)
-        .calendarKeys(model: model, calendars: calendars, focused: $focused, leavesFocus: memos.draft.hasFocus)
+        .calendarKeys(model: model, calendars: calendars, focused: $focused, leavesFocus: memos.isWriting)
     }
 }
 

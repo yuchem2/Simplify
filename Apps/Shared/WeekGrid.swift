@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import SimplifyKit
 
@@ -8,7 +7,7 @@ import SimplifyKit
 struct WeekGrid: View {
     let model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
     @FocusState private var focused: Bool
 
     static let hourHeight: CGFloat = 44
@@ -50,7 +49,7 @@ struct WeekGrid: View {
         .frame(minWidth: MonthSheet.minCellSize.width * 7, minHeight: MonthSheet.minCellSize.height * 6)
         .padding(.horizontal, Metrics.spaceXxl)
         .padding(.bottom, Metrics.spaceXxl)
-        .calendarKeys(model: model, calendars: calendars, focused: $focused, leavesFocus: memos.draft.hasFocus)
+        .calendarKeys(model: model, calendars: calendars, focused: $focused, leavesFocus: memos.isWriting)
     }
 
     static func weekdayName(_ day: Date, calendar: Calendar) -> String {
@@ -79,7 +78,7 @@ private struct DayHeads: View {
     let days: [Date]
     let model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
     let onSelect: (Date) -> Void
     @State private var columnWidth: CGFloat = .infinity
 
@@ -120,8 +119,8 @@ private struct DayHead: View {
         case full, noWeekday, bare
 
         @MainActor init(width: CGFloat, day: Date, calendar: Calendar, hasMemo: Bool, todoCount: Int) {
-            func textWidth(_ text: String, _ font: NSFont) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
-            let meta = NSFont.monospacedDigitSystemFont(ofSize: TextStyle.meta.size, weight: .medium)
+            func textWidth(_ text: String, _ font: PlatformFont) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+            let meta = PlatformFont.monospacedDigitSystemFont(ofSize: TextStyle.meta.size, weight: .medium)
             let date = textWidth("\(calendar.component(.day, from: day))", .monospacedDigitSystemFont(ofSize: TextStyle.date.size, weight: .bold))
             // Leading padding, then with ToDos the trailing padding and ✓N (glyph, gap, count). The
             // spacer before ✓N takes the stack's spacing on both of its sides.
@@ -555,7 +554,7 @@ private struct TimeBlock: View {
                         if showsPatterns {
                             // Its middle on the middle of the first line's letters, as the 할 일 rows.
                             Mark(isSelected ? .onInk : look.ink, size: 8, shape: look.shape)
-                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + NSFont.systemFont(ofSize: narrow ? 11 : 12).capHeight / 2 }
+                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + PlatformFont.systemFont(ofSize: narrow ? 11 : 12).capHeight / 2 }
                         }
                         title.textStyle(narrow ? .cell : .small).fontWeight(.semibold).lineLimit(narrow && height >= 32 ? 2 : 1)
                     }

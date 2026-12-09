@@ -1,9 +1,13 @@
+#if os(macOS)
 import AppKit
+#endif
 import Foundation
 import Observation
 import SimplifyKit
 
 /// What the window is looking at: the month or week on screen, the chosen day, and the panel's scope.
+/// The iPad's wide screen keeps one too (its narrow screen keeps `PhoneModel`); the keys it
+/// remembers in `UserDefaults` are not the phone's.
 @MainActor
 @Observable
 final class AppModel {
@@ -39,7 +43,7 @@ final class AppModel {
         didSet { UserDefaults.standard.set(isPanelWide, forKey: "isPanelWide") }
     }
     /// The normal panel's width once the spine has been dragged; nil follows the window. Remembered
-    /// on this Mac only, like the rest of the window's state.
+    /// on this device only, like the rest of the window's state.
     var panelWidth: CGFloat? = AppModel.storedWidth("panelWidth") {
         didSet { UserDefaults.standard.set(panelWidth.map(Double.init), forKey: "panelWidth") }
     }
@@ -89,7 +93,7 @@ final class AppModel {
         }
     }
     /// A period's memos one at a time under their tabs, or all of them one under another (the
-    /// "메모" rule's 하나씩 | 모아 보기). Remembered on this Mac.
+    /// "메모" rule's 하나씩 | 모아 보기). Remembered on this device.
     var memoLayout = MemoLayout(rawValue: UserDefaults.standard.string(forKey: "memoLayout") ?? "") ?? .one {
         didSet { UserDefaults.standard.set(memoLayout.rawValue, forKey: "memoLayout") }
     }
@@ -99,7 +103,7 @@ final class AppModel {
     }
 
     /// The panel's ToDo list folded to its rule (the "할 일" rule's chevron): one setting for
-    /// every day, week and month, not opened again by a ToDo added while folded. Remembered on this Mac.
+    /// every day, week and month, not opened again by a ToDo added while folded. Remembered on this device.
     var isTodoFolded = UserDefaults.standard.bool(forKey: "isTodoFolded") {
         didSet { UserDefaults.standard.set(isTodoFolded, forKey: "isTodoFolded") }
     }
@@ -116,6 +120,7 @@ final class AppModel {
     enum Theme: String, CaseIterable {
         case system, light, dark
 
+        #if os(macOS)
         /// Sets the appearance every window and token colour follows.
         @MainActor func apply() {
             switch self {
@@ -124,6 +129,7 @@ final class AppModel {
             case .dark: NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
             }
         }
+        #endif
 
         var label: String {
             switch self {

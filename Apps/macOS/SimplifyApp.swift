@@ -60,60 +60,7 @@ struct SimplifyApp: App {
         .commands {
             MemoCommands()
             MemoFindCommands()
-            CommandGroup(replacing: .appSettings) {
-                Button("설정…") { model.isSettingsOpen = true }
-                    .keyboardShortcut(",", modifiers: .command)
-                    .disabled(model.popover != nil)
-            }
-            CommandGroup(replacing: .newItem) {
-                Button("새 일정") { model.newEvent(on: model.selectedDay, calendars: calendars) }
-                    .keyboardShortcut("n", modifiers: .command)
-                    .disabled(model.isModalOpen || calendars.writableSources.isEmpty)
-            }
-            CommandGroup(before: .toolbar) {
-                // The title bar's view switch, also from the keyboard (and with the toolbar hidden).
-                ForEach(Array(AppModel.CalendarView.allCases.enumerated()), id: \.element) { index, view in
-                    Button("\(view.label) 보기") { model.calendarView = view }
-                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
-                        .disabled(model.isModalOpen)
-                }
-                Divider()
-            }
-            CommandGroup(after: .toolbar) {
-                // The title bar's three panel segments. ⌘\ folds the panel and brings it back as it
-                // was; ⌘⇧\ goes between normal and wide.
-                Group {
-                    Toggle(AppModel.PanelMode.hidden.label, isOn: Binding(get: { model.isPanelHidden }, set: { model.isPanelHidden = $0 }))
-                        .keyboardShortcut("\\", modifiers: .command)
-                    Toggle(AppModel.PanelMode.normal.label, isOn: Binding(get: { model.panelMode == .normal }, set: { if $0 { model.panelMode = .normal } }))
-                    Toggle(AppModel.PanelMode.wide.label, isOn: Binding(get: { model.panelMode == .wide }, set: { _ in model.togglePanelWidth() }))
-                        .keyboardShortcut("\\", modifiers: [.command, .shift])
-                }
-                .disabled(model.isModalOpen)
-            }
-            MoveCommands(model: model)
-        }
-    }
-}
-
-/// The 이동 menu. Off under the settings modal or an event popover, and while a memo is being
-/// written, so ⌘← and ⌘→ move the caret instead of the page.
-private struct MoveCommands: Commands {
-    let model: AppModel
-    @FocusedValue(\.memoDraft) private var focusedMemo
-
-    var body: some Commands {
-        CommandMenu("이동") {
-            Group {
-                Button("오늘") { model.goToToday() }
-                    .keyboardShortcut("t", modifiers: .command)
-                let unit = model.pageView.unit
-                Button("이전 \(unit)") { model.turnPage(by: -1) }
-                    .keyboardShortcut(.leftArrow, modifiers: .command)
-                Button("다음 \(unit)") { model.turnPage(by: 1) }
-                    .keyboardShortcut(.rightArrow, modifiers: .command)
-            }
-            .disabled(model.isModalOpen || focusedMemo != nil)
+            MainCommands(model: model, calendars: calendars)
         }
     }
 }

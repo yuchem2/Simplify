@@ -57,6 +57,8 @@ final class PhoneSync {
     @ObservationIgnored private let isEnabled: Bool
     @ObservationIgnored private let model: PhoneModel
     @ObservationIgnored private let calendars: CalendarController
+    /// Another device's settings arrived: the iPad's wide screen (`AppModel`) takes them too.
+    @ObservationIgnored var onSettings: (() -> Void)?
     @ObservationIgnored private var pushTask: Task<Void, Never>?
     @ObservationIgnored private var pullTask: Task<Void, Never>?
     /// Google Drive's timer.
@@ -407,6 +409,7 @@ final class PhoneSync {
         if !applied.settings.isEmpty {
             model.takeSyncedSettings()
             calendars.takeSyncedSettings()
+            onSettings?()
         }
         WidgetRefresh.request()
     }

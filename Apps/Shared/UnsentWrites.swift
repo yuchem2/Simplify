@@ -1,10 +1,69 @@
 import SwiftUI
 import SimplifyKit
 
+/// The sync state in the toolbar, beside 새 일정. Quiet when fine; ink with a warning sign and
+/// clickable when an account needs signing in again.
+struct SyncStatusView: View {
+    let calendars: CalendarController
+    let openSettings: () -> Void
+
+    var body: some View {
+        switch calendars.status {
+        case .noAccounts:
+            Button(action: openSettings) { Label("캘린더 연결", systemImage: "plus") }
+                // No outline, as the panel switch beside it.
+                .buttonStyle(DrawnButtonStyle(.bare))
+        case .syncing:
+            HStack(spacing: Metrics.spaceS) {
+                ProgressView().controlSize(.mini)
+                Text("맞추는 중…")
+            }
+            .modifier(StatusText())
+        case .upToDate(let last):
+            Button(action: openSettings) {
+                Label("계정 \(calendars.accounts.count)개 · \(Self.syncedText(last))", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .contentShape(Rectangle())
+            .buttonStyle(FocusOnlyStyle())
+            .modifier(StatusText())
+        case .needsReauth(let email):
+            Button(action: openSettings) {
+                Label("\(email) 다시 연결 필요", systemImage: "exclamationmark.triangle")
+                    .underline()
+            }
+            .contentShape(Rectangle())
+            .buttonStyle(FocusOnlyStyle())
+            .modifier(StatusText(color: Tokens.error))
+        case .offline(let last):
+            Text("오프라인 · \(Self.syncedText(last))").modifier(StatusText())
+        case .failed(let email):
+            Button(action: openSettings) {
+                Label("\(email) 동기화 실패", systemImage: "exclamationmark.triangle").underline()
+            }
+            .contentShape(Rectangle())
+            .buttonStyle(FocusOnlyStyle())
+            .modifier(StatusText(color: Tokens.error))
+        }
+    }
+
+    /// `방금 맞춤` within a minute, otherwise `10:42에 맞춤`.
+    static func syncedText(_ date: Date?) -> String {
+        guard let date else { return "아직 맞추지 않음" }
+        if Date.now.timeIntervalSince(date) < 60 { return "방금 맞춤" }
+        return date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ko_KR"))) + "에 맞춤"
+    }
+
+    private struct StatusText: ViewModifier {
+        var color: Color = .inkSoft
+        func body(content: Content) -> some View {
+            content.textStyle(.meta).foregroundStyle(color)
+        }
+    }
+}
+
 /// Stands in the toolbar instead of the sync status while event changes have not reached their
 /// calendar (`CalendarController.showsUnsentWrites`): `보내기 대기 2건`, or with a warning sign
 /// `보내지 못한 일정 1건`. A click lists them in a box under it.
-#if os(macOS)
 struct UnsentWritesButton: View {
     @Bindable var calendars: CalendarController
 
@@ -25,7 +84,6 @@ struct UnsentWritesButton: View {
         }
     }
 }
-#endif
 
 struct UnsentWritesList: View {
     let calendars: CalendarController

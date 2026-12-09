@@ -2,31 +2,40 @@ import SwiftUI
 import SimplifyKit
 
 /// The panel beside the grid, on the same paper past the ink spine: the chosen day, its week, or its month.
-/// Events come from the calendar cache, memos and ToDos from the diary store.
+/// Events come from the calendar cache, memos and ToDos from the diary store. The memo section is
+/// each platform's own (DayPanelMemo.swift): the same tabs and headers (`MemoTabsRow`) over the
+/// Mac's memo box or the phone's `MemoBox`.
 struct DayPanel: View {
     @Bindable var model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
     /// The scroll view's height, and the memo's top inside its content: the memo takes what is left.
-    @State private var viewport: CGFloat = 0
-    @State private var memoTop: CGFloat = 0
+    @State var viewport: CGFloat = 0
+    @State var memoTop: CGFloat = 0
     /// The panel's scroll, moved only to bring the memo's caret line into view.
-    @State private var scroll = ScrollPosition()
-    @State private var scrolledTo: CGFloat = 0
+    @State var scroll = ScrollPosition()
+    @State var scrolledTo: CGFloat = 0
+    /// A memo header being dragged in 모아 보기.
+    @State var headerReorder = MemoReorder(axis: .vertical, gap: Metrics.spaceXl)
+    #if os(macOS)
     /// 모아 보기's memos scroll on their own, under the events and ToDos: where they are scrolled,
     /// and the memo being written's top among them.
-    @State private var memosScroll = ScrollPosition()
-    @State private var memosScrolledTo: CGFloat = 0
-    @State private var editorTop: CGFloat = 0
-    /// A memo header being dragged in 모아 보기.
-    @State private var headerReorder = MemoReorder(axis: .vertical, gap: Metrics.spaceXl)
+    @State var memosScroll = ScrollPosition()
+    @State var memosScrolledTo: CGFloat = 0
+    @State var editorTop: CGFloat = 0
+    #else
+    /// The iPad's memo: its editor is up, or 찾기 under it.
+    @State var memoWriting = false
+    @State var memoFinding = false
+    @State var requestedNote: UUID?
+    #endif
 
     /// Beside the small month, whose list already shows the day's events.
     private var isWide: Bool { model.isPanelWide && !model.isPanelHidden }
 
     /// The memo runs to the panel's foot, and never shorter than it used to be: when events and
     /// ToDos leave less, the whole panel scrolls instead.
-    private var memoHeight: CGFloat {
+    var memoHeight: CGFloat {
         max(MemoStyle.minHeight, viewport - memoTop - Metrics.spaceXxl)
     }
 
@@ -69,11 +78,15 @@ struct DayPanel: View {
                             // no box around it, that and the caret are its keyboard focus.
                             let summary = section.kind == .todos && model.isTodoFolded ? todoSummary(period) : nil
                             SectionRule(section.title, detail: summary?.shown, detailLabel: summary?.spoken,
-                                        lineWidth: section.kind == .memo && memos.draft.hasFocus ? Metrics.lineSpine : Metrics.line) {
+                                        lineWidth: section.kind == .memo && memos.isWriting ? Metrics.lineSpine : Metrics.line) {
                                 if section.kind == .todos, let action = section.action {
                                     Button(action) {
                                         // Lines typed a moment ago are in the store before the list is read.
+                                        #if os(macOS)
                                         memos.draft.flush()
+                                        #else
+                                        memos.flush()
+                                        #endif
                                         memos.todos.pop = .importer(period)
                                     }
                                         .buttonStyle(DrawnButtonStyle(.text))
@@ -83,14 +96,20 @@ struct DayPanel: View {
                                         memos.todos.selectedRow = nil
                                     }
                                 } else if section.kind == .memo {
+                                    #if os(macOS)
                                     MemoLayoutSwitch(layout: $model.memoLayout, draft: memos.draft)
                                     if model.memoLayout == .all { MemoAddButton(draft: memos.draft) }
                                     MemoParagraphButton(draft: memos.draft)
+                                    #else
+                                    if memoWriting || memoFinding {
+                                        Button("완료") { memoFinding = false; memoWriting = false }
+                                            .buttonStyle(DrawnButtonStyle(.text))
+                                    }
+                                    MemoLayoutSwitch(layout: $model.memoLayout, draft: memos)
+                                    if model.memoLayout == .all { MemoAddButton(draft: memos) }
+                                    #endif
                                 } else if let action = section.action {
-                                    Button(action) { model.newEvent(on: period.start, calendars: calendars) }
-                                        .buttonStyle(DrawnButtonStyle(.text))
-                                        .disabled(calendars.writableSources.isEmpty)
-                                        .help(calendars.writableSources.isEmpty ? "설정에서 Google이나 iCloud를 연결해 주세요" : "이날에 새 일정 (⌘N)")
+                                    eventsAddButton(action, period: period)
                                 }
                             }
                             if section.kind == .events {
@@ -100,17 +119,21 @@ struct DayPanel: View {
                                     DayEvents(slots: calendars.slots[period.start] ?? [], day: period.start, model: model, calendars: calendars, calendar: model.calendar, empty: section.empty)
                                 }
                             } else if section.kind == .memo {
+                                #if os(macOS)
                                 // Pinned: the Aa bar as one line of tools under the rule, for whichever memo is written.
                                 if MemoBarPin.shared.isPinned { MemoFormatStrip(draft: memos.draft) }
+                                #endif
                                 memoSection(section, period: period)
                             } else if !model.isTodoFolded {
                                 TodoList(period: period, model: model, memos: memos)
                             }
                         }
+                        #if os(macOS)
                         // The Aa bar and its shortcut card hang under the button, over the tabs and memos.
                         .overlayPreferenceValue(MemoAaAnchor.self) { anchor in
                             if section.kind == .memo { MemoAaLayer(draft: memos.draft, anchor: anchor) }
                         }
+                        #endif
                     }
                 }
                 .padding(.horizontal, Metrics.spaceXxl)
@@ -122,119 +145,43 @@ struct DayPanel: View {
         }
         .background(.paper)
         .overlay { PanelPopLayer(model: model, calendars: calendars, memos: memos) }
+        // Every pop is about the period on screen.
+        .onChange(of: period) { memos.todos.pop = nil }
+        #if !os(macOS)
+        // As the Mac's: the period's memos are opened here too, since 모아 보기 draws a box only for
+        // the open memo, which a new period's memos do not hold until the period is opened.
+        .onChange(of: [period.key, "\(period.start.timeIntervalSinceReferenceDate)", "\(period.calendar.firstWeekday)"], initial: true) {
+            // Another day or scope: writing ends, so its memo does not take the keyboard from the calendar.
+            memoWriting = false
+            memoFinding = false
+            memos.open(period)
+        }
+        // The calendar's keys and the commands wait while a memo is written here.
+        .onChange(of: memoWriting || memoFinding, initial: true) { _, on in memos.isWriting = on }
+        .onDisappear { memos.isWriting = false }
+        #endif
+        #if DEBUG && targetEnvironment(simulator)
+        .task { if PhoneSample.shot == "wide-write" { try? await Task.sleep(for: .seconds(3)); memoWriting = true } }
+        #endif
+        #if os(macOS)
         // Pinned or not, the floating bar closes: the toolbar takes its place, or comes back with Aa.
         .onChange(of: MemoBarPin.shared.isPinned) { memos.draft.showsParagraphBar = false }
         // A ToDo ticked or renamed anywhere redraws its chips in the open memo.
         .onChange(of: memos.todos.revision) { memos.draft.refreshChips() }
-        // Every pop is about the period on screen (the memo's lines, a place in its letters).
-        .onChange(of: period) { memos.todos.pop = nil }
         // Here as well as in the editor: 모아 보기 draws the editor only for the open memo, which a
         // new period's memos do not hold until the period is opened. The same calendar check as
         // the editor's, so a week's new first day opens it again.
         .onChange(of: [period.key, "\(period.start.timeIntervalSinceReferenceDate)", "\(period.calendar.firstWeekday)"], initial: true) {
             memos.draft.open(period)
         }
+        #endif
     }
 
-    /// The period's memos: under their tabs one at a time, the open one to the panel's foot
-    /// (하나씩), or all of them one under another, each as tall as its text (모아 보기).
-    @ViewBuilder
-    private func memoSection(_ section: Section, period: Period) -> some View {
-        let draft = memos.draft
-        let tabs = memos.tabs(for: period)
-        if let id = draft.confirmingDelete, let tab = tabs.first(where: { $0.id == id }) {
-            MemoDeleteQuestion(draft: draft, id: id, name: tab.name)
-        }
-        if model.memoLayout == .one {
-            MemoTabsRow(draft: draft, tabs: tabs)
-            editor(section, period: period, height: memoHeight)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { memoTop = $0 }
-        } else {
-            // To the panel's foot, as 하나씩's memo is, and scrolled inside: the events and ToDos stay put.
-            ScrollArea(position: $memosScroll) {
-                allMemos(section, period: period, tabs: tabs)
-                    .coordinateSpace(.named(Self.memos))
-            }
-            .frame(height: memoHeight)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { memoTop = $0 }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in memosScrolledTo = offset }
-        }
-    }
-
-    /// 모아 보기: every memo of the period one under another, each as tall as its text.
-    private func allMemos(_ section: Section, period: Period, tabs: [MemoBook.Tab]) -> some View {
-        let draft = memos.draft
-        let ids = tabs.compactMap(\.id)
-        return VStack(alignment: .leading, spacing: Metrics.spaceXl) {
-            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
-                VStack(alignment: .leading, spacing: Metrics.spaceXs) {
-                    MemoTabLabel(draft: draft, tab: tab, isOn: tab.id == draft.noteID, font: .display(17), nsFont: Self.headerFont, isHeader: true,
-                                 place: MemoTabLabel.Place(index: index, ids: ids, reorder: headerReorder))
-                    if tab.id == draft.noteID {
-                        // A line to spare under the last, so a new line does not scroll inside the memo first.
-                        editor(section, period: period, height: max(draft.contentHeight, MemoStyle.lineHeight) + MemoStyle.lineHeight)
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.memos)).minY } action: { editorTop = $0 }
-                    } else {
-                        // Not while the open memo's bars may hang over this one.
-                        MemoReadOnly(text: memos.shownText(note: tab.id) ?? AttributedString(), label: tab.name,
-                                     canPick: { memos.todos.pop == nil && !model.isModalOpen && !draft.showsParagraphBar && !draft.hasSelectedText }) {
-                            // The editor leaves its memo for this one's place.
-                            guard tab.id != draft.noteID else { return }
-                            draft.resignEditor?()
-                            draft.focusOnAppear = true
-                            draft.select(tab.id)
-                            // Not opened (no period): no editor is coming to take the focus.
-                            if draft.noteID != tab.id { draft.focusOnAppear = false }
-                        }
-                    }
-                }
-                // A header is dragged up or down by its whole memo's place; the letters stay open.
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.memos)) } action: { frame in
-                    if let id = tab.id { headerReorder.frames[id] = frame }
-                }
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            MemoReorderMarks(reorder: headerReorder, name: tabs.first { $0.id == headerReorder.dragging }?.name,
-                             font: .display(17), isHeader: true)
-        }
-        // Under the last memo, room for the caret line's spare line when scrolled to the end.
-        .padding(.bottom, Metrics.spaceXs)
-    }
-
-    private static var headerFont: NSFont { NSFont(name: "GowunBatang-Bold", size: 17) ?? .boldSystemFont(ofSize: 17) }
-
-    private func editor(_ section: Section, period: Period, height: CGFloat) -> some View {
-        MemoEditor(draft: memos.draft, period: period, chosenDay: model.selectedDay, height: height,
-                   title: section.title, placeholder: section.empty, onCaretLine: reveal)
-    }
-
-    /// Scrolls just enough that the memo's caret line, `line` in the memo's own place, shows with
-    /// a line to spare above or under it; a line already in view stays put. In 모아 보기 the memos'
-    /// own scroll moves first, then the panel, if the memos are partly under its foot.
-    private func reveal(_ line: CGRect) {
-        guard model.memoLayout == .all else { return revealInPanel(line) }
-        let room = MemoStyle.lineHeight
-        let top = editorTop + line.minY, bottom = editorTop + line.maxY
-        var offset = memosScrolledTo
-        if top - room < offset {
-            offset = max(0, top - room)
-        } else if bottom + room > offset + memoHeight {
-            offset = bottom + room - memoHeight
-        }
-        if offset != memosScrolledTo { memosScroll.scrollTo(y: offset) }
-        revealInPanel(line.offsetBy(dx: 0, dy: editorTop - offset))
-    }
-
-    /// The panel's own scroll: `line` is in the memo area's place (하나씩's memo, 모아 보기's memos).
-    private func revealInPanel(_ line: CGRect) {
-        let room = MemoStyle.lineHeight
-        let top = memoTop + line.minY, bottom = memoTop + line.maxY
-        if top - room < scrolledTo {
-            scroll.scrollTo(y: max(0, top - room))
-        } else if bottom + room > scrolledTo + viewport {
-            scroll.scrollTo(y: bottom + room - viewport)
-        }
+    private func eventsAddButton(_ action: String, period: Period) -> some View {
+        Button(action) { model.newEvent(on: period.start, calendars: calendars) }
+            .buttonStyle(DrawnButtonStyle(.text))
+            .disabled(calendars.writableSources.isEmpty)
+            .help(calendars.writableSources.isEmpty ? "설정에서 Google이나 iCloud를 연결해 주세요" : "이날에 새 일정 (⌘N)")
     }
 
     /// `오늘`, `이번 주`, `이번 달` while the chosen day's day, week or month holds today; `일`,
@@ -272,7 +219,7 @@ struct DayPanel: View {
         return "일정 \(ids.count) · 할 일 \(tally.done)/\(tally.total)"
     }
 
-    private struct Section {
+    struct Section {
         enum Kind { case events, todos, memo }
         var title: String
         var action: String?
@@ -280,8 +227,8 @@ struct DayPanel: View {
         var kind: Kind
     }
 
-    private nonisolated static let content = "panelContent"
-    private nonisolated static let memos = MemoReorder.memosSpace
+    nonisolated static let content = "panelContent"
+    nonisolated static let memos = MemoReorder.memosSpace
 
     /// A wide panel leaves the events to the small month's list.
     private func sections(for scope: PeriodScope) -> [Section] {
@@ -434,7 +381,7 @@ struct DayEvents: View {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceM) {
                 // Its middle on the middle of the first line's letters, as the 할 일 rows.
                 EventMark(occurrence: slot.occurrence, source: source, size: 10)
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + NSFont.systemFont(ofSize: 14).capHeight / 2 }
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + PlatformFont.systemFont(ofSize: 14).capHeight / 2 }
                 let color = chosen ? Color.onInk : isPast ? Color.inkSoft : EventTime.titleColor(slot.occurrence, source: source)
                 let title = Text(slot.occurrence.title)
                     .textStyle(.item)

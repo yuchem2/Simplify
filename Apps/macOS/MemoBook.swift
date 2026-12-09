@@ -382,3 +382,9 @@ final class MemoBook {
         _ = save(text, note: id, in: period)
     }
 }
+
+extension MemoBook {
+    /// A memo is being written: a calendar that appears leaves it the keys, and the memo's rule
+    /// thickens (`PanelMemos`, which the iPad answers too).
+    var isWriting: Bool { draft.hasFocus }
+}

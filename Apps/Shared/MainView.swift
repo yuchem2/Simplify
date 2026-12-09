@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import Combine
 import SwiftUI
 import SimplifyKit
@@ -7,16 +9,22 @@ import SimplifyKit
 /// the calendar (its own heading over the month, week or year) and the day panel past an ink
 /// spine, with settings floating over the dimmed window when it is open. A wide panel folds the
 /// calendar into a small month; dragging the spine moves the line between them.
+/// The iPad shows it too once its screen is this wide (`minWidth`), with the title bar's controls
+/// in a row of their own over the paper (`MainTopBar`).
 struct MainView: View {
     let model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
+    #if !os(macOS)
+    /// The phone's memo sync, which the iPad's settings box sets as the phone's 설정 does.
+    let sync: PhoneSync
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The window's width; the panel takes about a third of it until the spine is dragged.
     @State private var width: CGFloat = 0
 
     /// The spine, the narrowest panel and seven of the smallest day cells with the sheet's padding:
-    /// narrower than an 11-inch iPad (834 pt).
+    /// narrower than an 11-inch iPad (834 pt). The iPad shows the phone's screen below it.
     static let minWidth: CGFloat = (Metrics.lineSpine + PanelLayout.normalMin + calendarMinWidth).rounded(.up)
     /// The calendar's narrowest: seven of the smallest day cells with the sheet's padding.
     static let calendarMinWidth: CGFloat = MonthSheet.sheetPadding * 2 + MonthSheet.minCellSize.width * 7
@@ -79,13 +87,22 @@ struct MainView: View {
 
             // Settings floats over the dimmed window.
             if model.isSettingsOpen {
+                #if os(macOS)
                 SettingsModal(model: model, calendars: calendars)
+                #else
+                SettingsModal(model: model, calendars: calendars, sync: sync, memos: memos)
+                #endif
             }
         }
+        #if os(macOS)
         // The title bar's own row: native dragging and double-click on every empty part of it.
         .toolbar { MainToolbar(model: model, calendars: calendars) }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        #else
+        // No title bar on the iPad: its controls stand in a row over the paper.
+        .safeAreaInset(edge: .top, spacing: 0) { MainTopBar(model: model, calendars: calendars) }
+        #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // The title bar is paper too, parted from the sheet by the shade line along its top.
         .background(Color.paper.ignoresSafeArea())
@@ -96,15 +113,29 @@ struct MainView: View {
         .environment(\.toggleReminder, ReminderToggle { occurrence in
             Task {
                 // Nothing to point at for a failure; the ring stays as it was and the Mac says no.
-                if await calendars.setReminderDone(occurrence, !occurrence.isCompleted) != nil { NSSound.beep() }
+                if await calendars.setReminderDone(occurrence, !occurrence.isCompleted) != nil {
+                    #if os(macOS)
+                    NSSound.beep()
+                    #endif
+                }
             }
         })
-        // The whole app follows the chosen theme; every token colour reads the window's appearance.
-        .onChange(of: model.theme) { model.theme.apply() }
         // The month grid's weeks, or the whole year in the year view.
         .onChange(of: model.shownRange, initial: true) {
             calendars.show(days: model.shownDays, calendar: model.calendar)
         }
+        // The day-change notification can arrive off the main thread.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            model.refreshToday()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: RunLoop.main)) { _ in
+            model.timeZoneDidChange()
+            WidgetRefresh.request()
+        }
+        // The iPad's app (SimplifyiOSApp) syncs, opens links and follows the lifecycle for both its screens.
+        #if os(macOS)
+        // The whole app follows the chosen theme; every token colour reads the window's appearance.
+        .onChange(of: model.theme) { model.theme.apply() }
         .task { calendars.startAutoSync() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             memos.draft.flush()
@@ -130,73 +161,87 @@ struct MainView: View {
             memos.reloadIfChangedElsewhere()
             model.open(url)
         }
-        // The day-change notification can arrive off the main thread.
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
-            model.refreshToday()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: RunLoop.main)) { _ in
-            model.timeZoneDidChange()
-            WidgetRefresh.request()
-        }
         #if DEBUG
         .task { Snapshot.runIfRequested(model: model, calendars: calendars, memos: memos) }
         .task { WriteCheck.runIfRequested(model: model, calendars: calendars) }
         .task { MemoFormatCheck.runIfRequested(model: model) }
         #endif
+        #endif
     }
 }
 
-/// The title bar: 새 일정 by the window buttons, the view switch in the middle, sync and the panel
-/// on the right. Our own drawn controls, without the system's glass behind them; the one place
-/// they have rounded corners (`titleBarRadius`), as the window's own buttons do.
-struct MainToolbar: ToolbarContent {
+/// The title bar's controls: 새 일정, the view switch, the sync state and the panel segments. Our own
+/// drawn controls, with rounded corners only here (`titleBarRadius`), as the window's own buttons
+/// have; the Mac puts them in its title bar (`MainToolbar`), the iPad in a row over the paper (`MainTopBar`).
+@MainActor
+struct MainBarControls {
     @Bindable var model: AppModel
     let calendars: CalendarController
     /// The title bar controls' corners: the macOS control size, and nowhere else in the app.
     static let titleBarRadius: CGFloat = 6
 
-    var body: some ToolbarContent {
-        // Settings dims the window, title bar included; its controls step out of the way.
-        ToolbarItem(placement: .navigation) {
-            Button { model.newEvent(on: model.selectedDay, calendars: calendars) } label: { Label("새 일정", systemImage: "plus") }
-                .labelStyle(.titleAndIcon)
-                .buttonStyle(DrawnButtonStyle(.primary))
-                .disabled(model.isModalOpen || calendars.writableSources.isEmpty)
-                .help(calendars.writableSources.isEmpty ? "설정에서 Google이나 iCloud를 연결해 주세요" : "새 일정 (⌘N)")
-                .settingsHidden(model.isSettingsOpen)
-                .environment(\.controlCornerRadius, Self.titleBarRadius)
-        }
-        .sharedBackgroundVisibility(.hidden)
-        // Like the menu commands, the title bar waits while settings or an event popover is open.
-        ToolbarItem(placement: .principal) {
-            SegmentedTabs(AppModel.CalendarView.allCases.map { ($0, $0.label) }, selection: $model.calendarView)
-                .disabled(model.isModalOpen)
-                .accessibilityLabel("보기")
-                .settingsHidden(model.isSettingsOpen)
-                .environment(\.controlCornerRadius, Self.titleBarRadius)
-        }
-        .sharedBackgroundVisibility(.hidden)
-        ToolbarItem(placement: .primaryAction) {
-            Group {
-                if !calendars.showsUnsentWrites {
-                    SyncStatusView(calendars: calendars) { model.isSettingsOpen = true }
-                } else {
-                    UnsentWritesButton(calendars: calendars)
-                }
-            }
-            .disabled(model.isModalOpen)
+    // Settings dims the window, title bar included; its controls step out of the way. Like the
+    // menu commands, they wait while settings or an event popover is open.
+
+    var newEvent: some View {
+        Button { model.newEvent(on: model.selectedDay, calendars: calendars) } label: { Label("새 일정", systemImage: "plus") }
+            .labelStyle(.titleAndIcon)
+            .buttonStyle(DrawnButtonStyle(.primary))
+            .disabled(model.isModalOpen || calendars.writableSources.isEmpty)
+            .help(calendars.writableSources.isEmpty ? "설정에서 Google이나 iCloud를 연결해 주세요" : "새 일정 (⌘N)")
             .settingsHidden(model.isSettingsOpen)
             .environment(\.controlCornerRadius, Self.titleBarRadius)
+    }
+
+    var viewSwitch: some View {
+        SegmentedTabs(AppModel.CalendarView.allCases.map { ($0, $0.label) }, selection: $model.calendarView)
+            .disabled(model.isModalOpen)
+            .accessibilityLabel("보기")
+            .settingsHidden(model.isSettingsOpen)
+            .environment(\.controlCornerRadius, Self.titleBarRadius)
+    }
+
+    var syncStatus: some View {
+        Group {
+            if !calendars.showsUnsentWrites {
+                SyncStatusView(calendars: calendars) { model.isSettingsOpen = true }
+            } else {
+                UnsentWritesButton(calendars: calendars)
+            }
         }
-        .sharedBackgroundVisibility(.hidden)
+        .disabled(model.isModalOpen)
+        .settingsHidden(model.isSettingsOpen)
+        .environment(\.controlCornerRadius, Self.titleBarRadius)
+    }
+
+    var panelMode: some View {
+        IconSegments(AppModel.PanelMode.allCases.map { .init($0, label: $0.label, help: $0.help) },
+                     selection: $model.panelMode, bare: true) { PanelGlyph(mode: $0) }
+            .disabled(model.isModalOpen)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("패널")
+            .settingsHidden(model.isSettingsOpen)
+            .environment(\.controlCornerRadius, Self.titleBarRadius)
+    }
+}
+
+#if os(macOS)
+/// The title bar: 새 일정 by the window buttons, the view switch in the middle, sync and the panel
+/// on the right, without the system's glass behind them.
+struct MainToolbar: ToolbarContent {
+    let model: AppModel
+    let calendars: CalendarController
+
+    var body: some ToolbarContent {
+        let controls = MainBarControls(model: model, calendars: calendars)
+        ToolbarItem(placement: .navigation) { controls.newEvent }
+            .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .principal) { controls.viewSwitch }
+            .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .primaryAction) { controls.syncStatus }
+            .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .primaryAction) {
-            IconSegments(AppModel.PanelMode.allCases.map { .init($0, label: $0.label, help: $0.help) },
-                         selection: $model.panelMode, bare: true) { PanelGlyph(mode: $0) }
-                .disabled(model.isModalOpen)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("패널")
-                .settingsHidden(model.isSettingsOpen)
-                .environment(\.controlCornerRadius, Self.titleBarRadius)
+            controls.panelMode
                 // The group's right end on the panel's: the panel's contents stand 20 pt in from
                 // the window's edge, the title bar's last item 8 pt.
                 .padding(.trailing, Metrics.spaceL)
@@ -204,6 +249,40 @@ struct MainToolbar: ToolbarContent {
         .sharedBackgroundVisibility(.hidden)
     }
 }
+#else
+/// The iPad's stand-in for the Mac's title bar: the same controls in a row over the paper, its
+/// ends on the calendar's and the panel's contents, the view switch in the middle.
+struct MainTopBar: View {
+    let model: AppModel
+    let calendars: CalendarController
+
+    var body: some View {
+        let controls = MainBarControls(model: model, calendars: calendars)
+        ZStack {
+            HStack(spacing: Metrics.spaceL) {
+                controls.newEvent
+                Spacer(minLength: 0)
+                controls.syncStatus
+                controls.panelMode
+            }
+            controls.viewSwitch
+        }
+        .padding(.horizontal, MonthSheet.sheetPadding)
+        .padding(.vertical, Metrics.spaceS)
+        .background(Color.paper)
+        // Settings dims this row too, as the Mac's title bar; the row sits over the settings' own dimming.
+        .overlay {
+            if model.isSettingsOpen {
+                Color.black.opacity(Metrics.opacityScrim)
+                    .ignoresSafeArea(edges: .top)
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+#endif
 
 private extension View {
     func settingsHidden(_ isHidden: Bool) -> some View {
@@ -288,7 +367,8 @@ private struct PanelGlyph: View {
 /// A few points either side of the spine where the pointer turns into the column-resize arrows;
 /// nothing is drawn. Dragging moves the panel's edge, and past the calendar's narrowest folds the
 /// calendar into the small month (and back), as a Finder sidebar folds. A double-click puts the
-/// width back to its default. The mouse only: the panel segments and ⌘⇧\ do the same from the keys.
+/// width back to its default. The mouse (or a finger on the iPad) only: the panel segments and ⌘⇧\
+/// do the same from the keys.
 private struct SpineHandle: View {
     let model: AppModel
     let space: PanelLayout.Space
@@ -296,13 +376,23 @@ private struct SpineHandle: View {
     /// the window, since the handle itself moves).
     @State private var start: CGFloat?
 
+    #if os(macOS)
     static let reach: CGFloat = 4
+    #else
+    /// A finger needs more than the pointer's few points.
+    static let reach: CGFloat = 12
+    #endif
 
     var body: some View {
         Color.clear
             .frame(width: Metrics.lineSpine + Self.reach * 2)
             .contentShape(Rectangle())
+            #if os(macOS)
             .pointerStyle(.columnResize)
+            #else
+            // iPadOS has no resize pointer: the pointer takes the handle's shape instead.
+            .hoverEffect(.highlight)
+            #endif
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { drag in
                     let from = start ?? calendarWidth

@@ -7,7 +7,7 @@ import SimplifyKit
 struct WideCalendar: View {
     let model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
     /// The column holds keyboard focus so the arrow keys move the chosen day, as the calendar's do.
     @FocusState private var focused: Bool
 
@@ -40,7 +40,7 @@ struct WideCalendar: View {
         }
         .padding(.horizontal, Metrics.spaceXl)
         .padding(.top, Metrics.spaceXl)
-        .calendarKeys(model: model, calendars: calendars, focused: $focused, leavesFocus: memos.draft.hasFocus)
+        .calendarKeys(model: model, calendars: calendars, focused: $focused, leavesFocus: memos.isWriting)
     }
 
     /// `11월 1주차 일정`, `11월 일정`.
@@ -55,7 +55,7 @@ struct WideCalendar: View {
 struct MiniMonth: View {
     let model: AppModel
     let calendars: CalendarController
-    let memos: MemoBook
+    let memos: PanelMemos
 
     static let cellHeight: CGFloat = 28
 

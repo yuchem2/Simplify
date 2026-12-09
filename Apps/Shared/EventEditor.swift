@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import SimplifyKit
 
@@ -192,7 +191,7 @@ struct EventEditorView: View {
             NoticeBar(reason, title: "저장하지 못했어요.", tone: .warning)
         case .editing, .saving:
             if calendars.isOffline {
-                NoticeBar("지금은 인터넷에 연결되어 있지 않아요. 저장하면 이 Mac에 맡겨 두었다가 연결되면 보내요.", tone: .info, icon: "wifi.slash")
+                NoticeBar("지금은 인터넷에 연결되어 있지 않아요. 저장하면 \(thisDevice)에 맡겨 두었다가 연결되면 보내요.", tone: .info, icon: "wifi.slash")
             }
         }
     }
@@ -235,38 +234,6 @@ struct EventEditorView: View {
         } else {
             EventActions.save(editor, scope: .allOccurrences, model: model, calendars: calendars)
         }
-    }
-}
-
-/// Saving and deleting, shared by the editor and the questions over it.
-@MainActor
-enum EventActions {
-    /// The change shows at once and goes to the calendar behind the screen; one the calendar
-    /// refuses comes back as a toast and waits in 보내지 못한 일정. `failureAnchor`: a save with no
-    /// popover of its own (an event dragged to another day) opens the editor there when it cannot
-    /// be saved at all, so the failure shows and the save can be tried again.
-    static func save(_ editor: EventEditorModel, scope: CalendarController.WriteScope, model: AppModel, calendars: CalendarController,
-                     failureAnchor: String? = nil) {
-        model.popover?.question = nil
-        editor.phase = .saving
-        Task {
-            do {
-                try await calendars.save(editor, scope: scope)
-                calendars.rememberSource(editor.fields.sourceID)
-                // Only this editor's popover: another may have opened meanwhile.
-                if case .editor(let shown)? = model.popover?.content, shown === editor { model.popover = nil }
-            } catch {
-                editor.phase = .failed(error.eventWriteMessage)
-                showFailure(of: editor, at: failureAnchor, model: model)
-            }
-        }
-    }
-
-    /// Opens the failed editor at `anchor` when nothing else is open; otherwise the event just
-    /// stays on its own day.
-    private static func showFailure(of editor: EventEditorModel, at anchor: String?, model: AppModel) {
-        guard let anchor, !model.isModalOpen else { return }
-        model.popover = EventPopoverState(content: .editor(editor), anchor: anchor)
     }
 }
 

@@ -189,3 +189,26 @@ struct MemoFormatting: AttributedTextFormattingDefinition {
         }
     }
 }
+
+/// A format bar button: ink when switched on, the hover step under the pointer. The bar never takes
+/// keyboard focus, so it draws no ring.
+struct FormatButtonStyle: ButtonStyle {
+    var isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        FormatButtonBody(configuration: configuration, isOn: isOn)
+    }
+
+    private struct FormatButtonBody: View {
+        let configuration: Configuration
+        var isOn: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .background(isOn ? Color.ink : configuration.isPressed ? Color.rowActive : hovering ? Color.hover : Color.paper)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
+    }
+}

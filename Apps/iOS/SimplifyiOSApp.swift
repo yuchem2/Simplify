@@ -5,6 +5,8 @@ import SimplifyKit
 @main
 struct SimplifyiOSApp: App {
     @State private var model: PhoneModel
+    /// The iPad's wide screen (the Mac's views); the phone's own screen keeps `model`.
+    @State private var wide: AppModel
     @State private var calendars: CalendarController
     @State private var memos: PhoneMemos
     @State private var sync: PhoneSync
@@ -35,17 +37,20 @@ struct SimplifyiOSApp: App {
         #endif
         let memos = PhoneMemos(container: container, isSaved: isSaved, sweepsAttachments: isSaved && !sample)
         let calendars = CalendarController(container: cache, calendar: model.calendar)
+        let wide = AppModel(calendar: model.calendar)
         _model = State(initialValue: model)
+        _wide = State(initialValue: wide)
         _memos = State(initialValue: memos)
         _calendars = State(initialValue: calendars)
         // Sample runs never open a saved sync folder.
-        _sync = State(initialValue: PhoneSync(memos: memos, model: model, calendars: calendars, isEnabled: !sample))
+        let sync = PhoneSync(memos: memos, model: model, calendars: calendars, isEnabled: !sample)
+        sync.onSettings = { wide.takeSyncedSettings() }
+        _sync = State(initialValue: sync)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: model, calendars: calendars, memos: memos, sync: sync)
-                .onOpenURL { model.open($0) }
+            ScreenRoot(phone: model, wide: wide, calendars: calendars, memos: memos, sync: sync)
                 .task {
                     calendars.show(days: model.grid.weeks.flatMap { $0 }, calendar: model.calendar)
                     #if DEBUG && targetEnvironment(simulator)
@@ -57,6 +62,7 @@ struct SimplifyiOSApp: App {
                     switch phase {
                     case .active:
                         model.refreshToday()
+                        wide.refreshToday()
                         memos.reloadIfChangedElsewhere()
                         #if DEBUG && targetEnvironment(simulator)
                         if PhoneSample.isOn { break }
@@ -80,5 +86,7 @@ struct SimplifyiOSApp: App {
                 }
         }
         .modelContainer(container)
+        // The Mac's menus and ⌘ keys, for the iPad's wide screen (`MainCommands`).
+        .commands { MainCommands(model: wide, calendars: calendars) }
     }
 }

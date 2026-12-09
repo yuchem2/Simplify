@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import SimplifyKit
 
@@ -7,7 +9,8 @@ import SimplifyKit
 /// colour label and 넘기기. The last row takes a new ToDo on Return.
 ///
 /// A click picks a row and the keys act on it through `TodoKeyHost`: SwiftUI focus on a plain
-/// row does not take the keyboard from the calendar beside it.
+/// row does not take the keyboard from the calendar beside it. On the iPad the menu is a long
+/// press, and a hardware keyboard's keys reach the picked row through SwiftUI focus.
 ///
 /// The rows stand at most three rows tall (`cap`: the first three rows as laid out, a row with a
 /// line under its title taller) and scroll inside that, so a long list does not push the memo
@@ -15,7 +18,7 @@ import SimplifyKit
 struct TodoList: View {
     let period: Period
     let model: AppModel
-    let memos: MemoBook
+    let memos: PanelMemos
     @State private var newTitle = ""
     @State private var editing: UUID?
     @State private var editTitle = ""
@@ -23,6 +26,9 @@ struct TodoList: View {
     /// The row whose right-click menu is open: grey while it is.
     @State private var menuRow: UUID?
     @FocusState private var focus: Field?
+    #if !os(macOS)
+    @FocusState private var keysFocused: Bool
+    #endif
     @Environment(\.isRenderingSnapshot) private var isRenderingSnapshot
     /// The rows' own scroll, how tall all the rows are, and which ends have rows hidden past them.
     @State private var rowsScroll = ScrollPosition()
@@ -66,11 +72,32 @@ struct TodoList: View {
                     } isTargeted: { dropTarget = $0 ? Self.endSlot : (dropTarget == Self.endSlot ? nil : dropTarget) }
             }
         }
+        #if os(macOS)
         .background {
             if !isRenderingSnapshot {
                 TodoKeyHost(book: todos) { key in handleKey(key, rows: rows) }
             }
         }
+        #else
+        // A hardware keyboard on the iPad: the picked row takes the keys, as the Mac's `TodoKeyHost` gives them.
+        .focusable(todos.selectedRow != nil && editing == nil)
+        .focused($keysFocused)
+        .focusEffectDisabled()
+        .onChange(of: todos.selectedRow) { _, id in keysFocused = id != nil }
+        // A field taking the keyboard lets the row go, as a click into it does on the Mac.
+        .onChange(of: focus) { _, field in if field != nil { todos.selectedRow = nil } }
+        .onKeyPress(keys: [.delete, .deleteForward, .return, .space, .escape]) { press in
+            // Typing in the add or rename field is the field's.
+            guard focus == nil else { return .ignored }
+            let key: TodoListKey = switch press.key {
+            case .delete, .deleteForward: .delete
+            case .return: .rename
+            case .space: .tick
+            default: .release
+            }
+            return handleKey(key, rows: rows) ? .handled : .ignored
+        }
+        #endif
         .onChange(of: period) {
             editing = nil
             todos.selectedRow = nil
@@ -158,7 +185,7 @@ struct TodoList: View {
     }
 
     /// ⌫ deletes the picked row, Return renames it, Space ticks it, Esc lets it go.
-    private func handleKey(_ key: TodoKeyHost.Key, rows: [TodoEntry]) -> Bool {
+    private func handleKey(_ key: TodoListKey, rows: [TodoEntry]) -> Bool {
         guard editing == nil, let id = todos.selectedRow, let entry = rows.first(where: { $0.id == id }) else { return false }
         switch key {
         case .delete: todos.remove(entry)
@@ -204,7 +231,11 @@ struct TodoList: View {
                         .drawnField(.inline, focused: focus == .edit)
                         .focused($focus, equals: .edit)
                         .onSubmit { finishEditing(entry) }
+                        #if os(macOS)
                         .onExitCommand { editing = nil; focus = nil }
+                        #else
+                        .onKeyPress(.escape) { editing = nil; focus = nil; return .handled }
+                        #endif
                         .onChange(of: focus) { _, now in if now != .edit, editing == entry.id { finishEditing(entry) } }
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: Metrics.spaceS) {
@@ -212,7 +243,7 @@ struct TodoList: View {
                             // Its middle on the middle of the first line's letters (half the item
                             // font's capital height over the baseline), not sitting on the baseline.
                             Mark(label.ink, size: 8).alignmentGuide(.firstTextBaseline) {
-                                $0[VerticalAlignment.center] + NSFont.systemFont(ofSize: 14).capHeight / 2
+                                $0[VerticalAlignment.center] + PlatformFont.systemFont(ofSize: 14).capHeight / 2
                             }
                         }
                         let color = isChosen ? Color.onInk : entry.isDone ? Color.inkSoft : Color.ink
@@ -342,11 +373,16 @@ struct TodoList: View {
     /// Opens the memo a ToDo was made from: its period, and that memo among the period's.
     private func show(_ period: Period, note: UUID) {
         memos.choose(note, in: period)
+        #if os(macOS)
         if memos.draft.period == period { memos.draft.select(note) }
+        #endif
         model.select(period.start)
         model.panelScope = period.scope
     }
 }
+
+/// What the keys do to the picked row.
+enum TodoListKey { case delete, rename, tick, release }
 
 /// Where a dragged row will land.
 private struct DropLine: View {
@@ -375,10 +411,11 @@ private struct EndLine: View {
     }
 }
 
+#if os(macOS)
 /// The ToDo list's keys, read from the window's events before anything else gets them, the way
 /// the memo box reads ⌘⇧T. Only while a row is picked and no text is being typed.
 struct TodoKeyHost: NSViewRepresentable {
-    enum Key { case delete, rename, tick, release }
+    typealias Key = TodoListKey
 
     let book: TodoBook
     let handle: (Key) -> Bool
@@ -442,3 +479,4 @@ struct TodoKeyHost: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
+#endif

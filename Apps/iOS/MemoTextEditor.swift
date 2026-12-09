@@ -15,18 +15,24 @@ import SimplifyKit
 struct MemoTextEditor: UIViewRepresentable {
     let memos: PhoneMemos
     @Binding var isFocused: Bool
+    /// From the box's sides to the letters: the page's margin, or none beside the iPad's panel tabs.
+    var inset = Metrics.spaceXl
 
     func makeCoordinator() -> Coordinator { Coordinator(memos: memos) }
 
     func makeUIView(context: Context) -> MemoUITextView {
         let view = MemoUITextView(usingTextLayoutManager: true)
         view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: Metrics.spaceS, left: Metrics.spaceXl - 5, bottom: Metrics.spaceXxl, right: Metrics.spaceXl - 5)
+        // The line's own padding (5 pt) is part of the margin.
+        let padding = min(5, inset)
+        view.textContainer.lineFragmentPadding = padding
+        view.textContainerInset = UIEdgeInsets(top: Metrics.spaceS, left: inset - padding, bottom: Metrics.spaceXxl, right: inset - padding)
         view.tintColor = UIColor(Color.ink)
         view.autocorrectionType = .default
         view.keyboardDismissMode = .interactive
         view.alwaysBounceVertical = true
         view.delegate = context.coordinator
+        view.book = memos
         // A drawn formula or a file's card: the tap places the caret as usual, and asks about it too.
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.cancelsTouchesInView = false
@@ -399,7 +405,12 @@ struct MemoTextEditor: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) { onFocus?(true) }
-        func textViewDidEndEditing(_ textView: UITextView) { onFocus?(false) }
+        // A view leaving its window (모아 보기's next memo, the layout switch) gives up the keyboard
+        // to the editor taking its place; writing goes on there.
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if (textView as? MemoUITextView)?.isLeavingWindow == true { return }
+            onFocus?(false)
+        }
 
         /// The format bar with nothing picked: the letters typed next take the change.
         private func changeTyping(_ change: (inout AttributeContainer) -> Void) {
@@ -876,10 +887,50 @@ struct MemoTextEditor: UIViewRepresentable {
 /// The text view; tells the editor when its width or appearance changed, and keeps the table
 /// grid over what is on screen.
 final class MemoUITextView: UITextView {
+    /// The memo behind the view, for tables through the clipboard (`PhoneMemos.tableClip`).
+    weak var book: PhoneMemos?
+    /// On its way out of the window, where ending its editing is not the writer's doing.
+    private(set) var isLeavingWindow = false
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        isLeavingWindow = newWindow == nil
+        super.willMove(toWindow: newWindow)
+    }
     var onLayout: (() -> Void)?
     var onAppearanceChange: (() -> Void)?
     /// Takes the keyboard once it is in a window (asked for before it was).
     var wantsFocus = false
+
+    // A table's rows copy and paste as a table, as on the Mac; anything else as the view always has.
+    override func copy(_ sender: Any?) {
+        if let item = book?.tableClip() { UIPasteboard.general.items = [item] } else { super.copy(sender) }
+        book?.ownCopy = UIPasteboard.general.changeCount
+    }
+
+    override func cut(_ sender: Any?) {
+        // The rows go through the view's own edit; the clipboard then takes the table's three forms.
+        let item = book?.tableClip()
+        super.cut(sender)
+        if let item { UIPasteboard.general.items = [item] }
+        book?.ownCopy = UIPasteboard.general.changeCount
+    }
+
+    override func paste(_ sender: Any?) {
+        if book?.pasteTable() != true { super.paste(sender) }
+    }
+
+    /// The system's 붙여넣기 및 스타일 일치, the Mac's 일반 텍스트로 붙여넣기: the copied words alone,
+    /// typed in at the caret in the line's own style, through the same checks as typing. The
+    /// system's own menu item reads the clipboard without asking.
+    override func pasteAndMatchStyle(_ sender: Any?) {
+        guard let words = UIPasteboard.general.string else { return }
+        insertText(words)
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(pasteAndMatchStyle(_:)) { return isEditable && UIPasteboard.general.hasStrings }
+        return super.canPerformAction(action, withSender: sender)
+    }
     /// The letters hold a table: without one no grid is drawn at all.
     var hasTables = false {
         didSet { if hasTables != oldValue { setNeedsLayout() } }

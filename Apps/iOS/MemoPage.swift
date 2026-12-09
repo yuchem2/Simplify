@@ -1,6 +1,7 @@
 import PhotosUI
 import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 import SimplifyKit
 
 /// 메모: the picked period's memos under their tabs. Reading shows tables and attachments as the
@@ -8,12 +9,70 @@ import SimplifyKit
 /// (docs/MOBILE_SCREENS.md §1.3).
 struct MemoPage: View {
     @Bindable var model: PhoneModel
-    @Bindable var memos: PhoneMemos
-    /// The editor is shown and has the keyboard (`MemoTextEditor`).
+    let memos: PhoneMemos
     @State private var writing = false
-    /// 찾기 is open under the memo; the editor stays shown while its field has the keyboard.
     @State private var finding = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PeriodHeader(model: model) {
+                if writing || finding {
+                    Button("완료") { finding = false; writing = false }.buttonStyle(DrawnButtonStyle(.plain))
+                } else {
+                    ScopeSegment(model: model)
+                }
+            }
+            // Writing, sideways belongs to the letters: picking them, moving the caret.
+            .stepSwipe(isEnabled: !model.isEditingMemo) { model.step(by: $0) }
+            MemoBox(memos: memos, period: model.period, requestedNote: $model.requestedNote, isShown: model.tab == .memo,
+                    writing: $writing, finding: $finding, step: { model.step(by: $0) }) { model.isEditingMemo = $0 }
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if PhoneSample.shot == "write" || PhoneSample.shot == "typing" { try? await Task.sleep(for: .seconds(2.5)); writing = true }
+            // Review #1 check: switch tabs back and forth, then report whether either stored body changed.
+            if PhoneSample.shot == "switch" {
+                let tabs = memos.tabs(for: model.period)
+                let before = memos.storedBodies(tabs.compactMap(\.id))
+                for id in [tabs.last?.id, tabs.first?.id, tabs.last?.id] {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    memos.choose(id)
+                }
+                try? await Task.sleep(for: .seconds(2))
+                memos.flush()
+                NSLog("SWITCH-CHECK bodies unchanged: %@ notes: %d", "\(before == memos.storedBodies(tabs.compactMap(\.id)))", tabs.count)
+            }
+        }
+        #endif
+    }
+}
+
+/// A period's memos under their tabs, read or written, with what writing brings (the format bar,
+/// 찾기, 링크, 수식, 첨부): the phone's 메모 page under its header, and the iPad's panel.
+struct MemoBox: View {
+    @Bindable var memos: PhoneMemos
+    let period: Period
+    /// A memo a link asked for, opened once its period shows.
+    @Binding var requestedNote: UUID?
+    /// The page is on screen; when it goes, writing ends with it.
+    let isShown: Bool
+    /// The editor is shown and has the keyboard (`MemoTextEditor`).
+    @Binding var writing: Bool
+    /// 찾기 is open under the memo; the editor stays shown while its field has the keyboard.
+    @Binding var finding: Bool
+    /// A sideways swipe over the memo being read.
+    let step: (Int) -> Void
+    /// The phone's tab row over the memo; the iPad's panel draws the Mac's (`MemoTabsRow`).
+    var showsTabs = true
+    /// As tall as the memo's letters, and the editor a line taller (the iPad's 모아 보기).
+    var fitsText = false
+    /// From the box's sides to the letters (none in the iPad's panel, level with the Mac's tabs).
+    var inset = Metrics.spaceXl
+    /// The editor came or went (the phone hides its tab bar while it is up).
+    let onEditing: (Bool) -> Void
     @State private var replacing = false
+    /// The read memo's height, for the editor in its place (`fitsText`).
+    @State private var readHeight: CGFloat = 0
     /// 링크's address being asked for, over the letters it goes on.
     @State private var linking: (range: NSRange, address: String?)?
     @State private var linkText = ""
@@ -24,30 +83,24 @@ struct MemoPage: View {
     /// 첨부's pickers, and the file open in Quick Look (from a card while writing: writing goes on after).
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
+    /// 할 일 가져오기…: a ToDo picked to go in as a chip.
+    @State private var pickingTodo = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var preview: URL?
+    /// 다른 이름으로 저장… of a card's file: where in 파일 it goes.
+    @State private var saving: AttachedFile?
     @State private var resumesAfterPreview = false
 
     /// The editor stays on screen while a field of its own (찾기, 링크) has the keyboard, and under
     /// what it opened (the 수식 sheet, a card's choices, 첨부's pickers).
     private var showsEditor: Bool {
-        writing || finding || linking != nil || memos.formulaDraft != nil || memos.pickedCard != nil || pickingPhotos || pickingFiles
+        writing || finding || linking != nil || memos.formulaDraft != nil || memos.pickedCard != nil || pickingPhotos || pickingFiles || pickingTodo
             || resumesAfterPreview
     }
 
     var body: some View {
-        let period = model.period
         VStack(spacing: 0) {
-            PeriodHeader(model: model) {
-                if writing || finding {
-                    Button("완료") { finding = false; writing = false }.buttonStyle(DrawnButtonStyle(.plain))
-                } else {
-                    ScopeSegment(model: model)
-                }
-            }
-            // Writing, sideways belongs to the letters: picking them, moving the caret.
-            .stepSwipe(isEnabled: !showsEditor) { model.step(by: $0) }
-            tabs(period)
+            if showsTabs { tabs(period) }
             Group {
                 if memos.isUnreadable {
                     Text("이 메모는 이 버전에서 열 수 없어요. 앱을 업데이트해 주세요.")
@@ -55,14 +108,15 @@ struct MemoPage: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(Metrics.spaceXl)
                 } else if showsEditor {
-                    editor
+                    editor.frame(height: fitsText ? readHeight + MemoStyle.lineHeight : nil)
                 } else {
-                    MemoReader(text: memos.text, placeholder: placeholder) {
+                    MemoReader(text: memos.text, placeholder: placeholder, scrolls: !fitsText, inset: inset) {
                         // From reading, the caret goes after the last letter (the editor clamps it), not to the top.
                         memos.selectedRange = NSRange(location: Int.max / 2, length: 0)
                         writing = true
-                    } toggleChip: { memos.toggleChip($0) } step: { model.step(by: $0) }
+                    } toggleChip: { memos.toggleChip($0) } step: { step($0) }
                         status: { memos.status($0) } open: { open($0, resumesWriting: false) }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readHeight = $0 }
                 }
             }
             if finding {
@@ -72,7 +126,8 @@ struct MemoPage: View {
                     .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.line) }
             } else if writing {
                 // Over the keyboard: the page's foot rises with it (the tab bar is away while writing).
-                FormatBar(memos: memos, find: openFind, link: askForLink, photos: { pickingPhotos = memos.canEdit }, files: { pickingFiles = memos.canEdit })
+                FormatBar(memos: memos, find: openFind, link: askForLink, photos: { pickingPhotos = memos.canEdit }, files: { pickingFiles = memos.canEdit },
+                          todo: { pickingTodo = memos.canEdit })
                     .padding(.vertical, Metrics.spaceXs)
                     .background(Color.raised)
                     .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.line) }
@@ -102,23 +157,24 @@ struct MemoPage: View {
             }
         }
         .onChange(of: showsEditor) { _, on in
-            model.isEditingMemo = on
+            onEditing(on)
             if !on { memos.tidyChips(); memos.flush() }
         }
-        .onChange(of: finding) { _, on in memos.isFinding = on }
+        .onChange(of: finding, initial: true) { _, on in memos.isFinding = on }
         // A link or the tab bar took the page away while writing: writing ends with it.
-        .onChange(of: model.tab) { _, tab in
-            if tab != .memo { endEditing() }
+        .onChange(of: isShown) { _, shown in
+            if !shown { endEditing() }
         }
-        .onChange(of: period, initial: true) { _, period in
-            endEditing()
-            memos.open(period, note: model.requestedNote)
-            model.requestedNote = nil
+        .onChange(of: period, initial: true) { old, period in
+            // Not on appearing: a box taking another's place (the iPad's 모아 보기) keeps the writing it was asked for.
+            if old != period { endEditing() }
+            memos.open(period, note: requestedNote)
+            requestedNote = nil
         }
-        .onChange(of: model.requestedNote) { _, note in
+        .onChange(of: requestedNote) { _, note in
             guard let note else { return }
             memos.open(period, note: note)
-            model.requestedNote = nil
+            requestedNote = nil
         }
         .alert(linking?.address == nil ? "링크 넣기" : "링크 고치기", isPresented: Binding(get: { linking != nil }, set: { if !$0 { endLinking() } })) {
             TextField("https://", text: $linkText)
@@ -148,8 +204,25 @@ struct MemoPage: View {
         .confirmationDialog(memos.pickedCard?.ref.name ?? "", isPresented: Binding(get: { memos.pickedCard != nil }, set: { if !$0 { closeCard() } }),
                             titleVisibility: .visible, presenting: memos.pickedCard) { card in
             Button("열기") { open(card.ref, resumesWriting: true) }
+            // As the Mac's card menu: the file itself, for another app or a folder in 파일.
+            if case .ready = memos.state(card.ref) {
+                let url = memos.attachmentStore.url(for: card.ref)
+                Button("복사") { UIPasteboard.general.itemProviders = [NSItemProvider(contentsOf: url)].compactMap { $0 } }
+                Button("다른 이름으로 저장…") { saving = AttachedFile(url: url) }
+            }
             Button("첨부 지우기", role: .destructive) { memos.removeAttachment(card) }
             Button("취소", role: .cancel) {}
+        }
+        .sheet(isPresented: $pickingTodo, onDismiss: { writing = true }) {
+            TodoPickSheet(memos: memos) { pickingTodo = false }
+        }
+        // Files and pictures dropped on the memo go in as attachment cards, as the Mac's; a drag of
+        // words is the editor's own.
+        .onDrop(of: [.item], isTargeted: nil) { providers in
+            let files = providers.filter { $0.registeredContentTypes.contains(where: Self.isFile) }
+            guard memos.canEdit, !files.isEmpty else { return false }
+            Task { await attachDropped(files) }
+            return true
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, matching: .images)
         .onChange(of: photos) { _, items in attachPhotos(items) }
@@ -157,6 +230,11 @@ struct MemoPage: View {
             if case .success(let urls) = result { memos.attach(files: urls) }
         }
         .onChange(of: pickingPhotos || pickingFiles) { _, picking in if !picking { writing = true } }
+        .fileExporter(isPresented: Binding(get: { saving != nil }, set: { if !$0 { saving = nil } }), document: saving,
+                      contentType: .item, defaultFilename: saving?.url.lastPathComponent) { _ in
+            saving = nil
+            writing = true
+        }
         .quickLookPreview($preview)
         .onChange(of: preview) { _, url in
             guard url == nil, resumesAfterPreview else { return }
@@ -164,28 +242,18 @@ struct MemoPage: View {
             writing = true
         }
         .onDisappear {
-            endEditing()
+            // Only what this box opened: `writing` and `finding` are the owner's, and on the iPad a
+            // box in another place may take them over at once (모아 보기's next memo, the layout switch).
+            linking = nil
+            memos.formulaDraft = nil
+            memos.pickedCard = nil
+            pickingTodo = false
+            resumesAfterPreview = false
+            memos.isFinding = false
             // Not left to the writing change: it may not run once the page is gone.
             memos.tidyChips()
             memos.flush()
         }
-        #if DEBUG && targetEnvironment(simulator)
-        .task {
-            if PhoneSample.shot == "write" || PhoneSample.shot == "typing" { try? await Task.sleep(for: .seconds(2.5)); writing = true }
-            // Review #1 check: switch tabs back and forth, then report whether either stored body changed.
-            if PhoneSample.shot == "switch" {
-                let tabs = memos.tabs(for: period)
-                let before = memos.storedBodies(tabs.compactMap(\.id))
-                for id in [tabs.last?.id, tabs.first?.id, tabs.last?.id] {
-                    try? await Task.sleep(for: .milliseconds(600))
-                    memos.choose(id)
-                }
-                try? await Task.sleep(for: .seconds(2))
-                memos.flush()
-                NSLog("SWITCH-CHECK bodies unchanged: %@ notes: %d", "\(before == memos.storedBodies(tabs.compactMap(\.id)))", tabs.count)
-            }
-        }
-        #endif
     }
 
     /// Writing, 찾기 and a link's address all end: the page went, or moved on.
@@ -194,6 +262,7 @@ struct MemoPage: View {
         linking = nil
         memos.formulaDraft = nil
         memos.pickedCard = nil
+        pickingTodo = false
         resumesAfterPreview = false
         writing = false
     }
@@ -209,6 +278,42 @@ struct MemoPage: View {
     private func closeCard() {
         memos.pickedCard = nil
         if !resumesAfterPreview { writing = true }
+    }
+
+    /// Dropped files and pictures: each copied out of the drag by its name, then attached as 첨부 › 파일 does.
+    private func attachDropped(_ providers: [NSItemProvider]) async {
+        // The memo it was dropped on; another opened meanwhile does not take the files.
+        let note = memos.noteID
+        let folder = URL.temporaryDirectory.appending(path: "dropped-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var urls: [URL] = []
+        for provider in providers {
+            if let url = await Self.copy(provider, into: folder) { urls.append(url) }
+        }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard memos.noteID == note else { return }
+        if urls.count < providers.count { memos.notice = "놓은 파일 중 일부를 넣지 못했어요." }
+        memos.attach(files: urls)
+    }
+
+    /// A file's or a picture's own data: not words, rich text or a link, which the editor takes as letters.
+    private nonisolated static func isFile(_ type: UTType) -> Bool {
+        type.conforms(to: .data) && !type.conforms(to: .text) && !type.conforms(to: .url) && !type.conforms(to: .flatRTFD)
+    }
+
+    private static func copy(_ provider: NSItemProvider, into folder: URL) async -> URL? {
+        guard let type = provider.registeredContentTypes.first(where: isFile) else { return nil }
+        let suggested = provider.suggestedName
+        return await withCheckedContinuation { done in
+            _ = provider.loadFileRepresentation(for: type) { url, _, _ in
+                guard let url else { return done.resume(returning: nil) }
+                // The drag's name, with the file's own extension when the name has none.
+                var name = suggested ?? url.deletingPathExtension().lastPathComponent
+                if (name as NSString).pathExtension.isEmpty, !url.pathExtension.isEmpty { name += "." + url.pathExtension }
+                let target = folder.appending(path: name)
+                done.resume(returning: (try? FileManager.default.copyItem(at: url, to: target)) != nil ? target : nil)
+            }
+        }
     }
 
     /// 첨부 › 사진: the pictures' own data, named by their kind.
@@ -260,7 +365,7 @@ struct MemoPage: View {
     }
 
     private var placeholder: String {
-        switch model.scope {
+        switch period.scope {
         case .day: "이날의 메모를 적어요"
         case .week: "이번 주의 메모를 적어요"
         case .month: "이번 달의 메모를 적어요"
@@ -315,7 +420,7 @@ struct MemoPage: View {
     }
 
     private var editor: some View {
-        MemoTextEditor(memos: memos, isFocused: $writing)
+        MemoTextEditor(memos: memos, isFocused: $writing, inset: inset)
     }
 
     /// `12월 7일`, `12월 2주`, `12월`, for the waiting notice.
@@ -334,6 +439,7 @@ private struct FormatBar: View {
     let link: () -> Void
     let photos: () -> Void
     let files: () -> Void
+    let todo: () -> Void
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -361,8 +467,19 @@ private struct FormatBar: View {
                 alignMenu
                 key(image: "eraser", label: "서식 지우기") { memos.clearFormatting() }
                 rule
-                // What goes in.
-                key(image: "square", label: "할 일로 만들기") { memos.makeTodo() }
+                // What goes in. A tap makes the line a ToDo of the memo's period; holding offers its
+                // week or month, as the Mac's ⌘⇧T.
+                Menu {
+                    if let memo = memos.period {
+                        ForEach(TodoTargets.choices(for: memo)) { target in
+                            Button("\(target.name) · \(target.detail)") { memos.makeTodo(in: target.period) }
+                        }
+                    }
+                } label: { face("", image: "square", on: false) } primaryAction: { memos.makeTodo() }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("할 일로 만들기")
+                key(image: "checklist", label: "할 일 가져오기", action: todo)
+                key(image: "clock", label: "시각 넣기") { memos.insertTime() }
                 if memos.caretInTable {
                     // On the phone's keyboard there is no Tab: this is it, the next cell (a new row after the last).
                     key(image: "arrow.right.to.line", label: "다음 칸") { _ = memos.press(.tab) }
@@ -394,6 +511,7 @@ private struct FormatBar: View {
             // Two columns are the least a table keeps.
             Button("열 지우기") { memos.table(.deleteColumn) }.disabled(memos.tableColumns <= MemoTables.leastColumns)
             Divider()
+            Button("표를 글로 바꾸기") { memos.tableToText() }
             Button("표 지우기", role: .destructive) { memos.table(.deleteTable) }
         }
     }
@@ -561,6 +679,10 @@ private struct FindBar: View {
 struct MemoReader: View {
     let text: AttributedString
     let placeholder: String
+    /// Scrolls inside its own height (the page); off, it is as tall as its text (the iPad's 모아 보기).
+    var scrolls = true
+    /// From its sides to the letters, as the editor's (`MemoTextEditor.inset`).
+    var inset = Metrics.spaceXl
     let startWriting: () -> Void
     let toggleChip: (MemoTodo) -> Void
     /// A sideways swipe: the period before or after.
@@ -573,26 +695,16 @@ struct MemoReader: View {
     private nonisolated static let space = "memoReader"
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if text.characters.isEmpty {
-                    Text(placeholder).font(.system(size: 15)).foregroundStyle(.inkFaint)
+        Group {
+            if scrolls {
+                // The width the page gives, never the letters': a line that cannot wrap would
+                // otherwise widen the whole page (the screen, or the iPad's panel).
+                GeometryReader { geo in
+                    ScrollView { lines.frame(width: geo.size.width, alignment: .leading) }
                 }
-                ForEach(Array(MemoBlocks.of(text).enumerated()), id: \.offset) { index, block in
-                    switch block {
-                    case .line(let line): lineView(line)
-                    case .table(_, let rows):
-                        TableBlock(rows: rows)
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { tables[index] = $0 }
-                            .onDisappear { tables[index] = nil }
-                    case .attachment(let ref): AttachmentCard(ref: ref, status: status(ref)) { open(ref) }
-                    }
-                }
+            } else {
+                lines.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, Metrics.spaceXl)
-            .padding(.vertical, Metrics.spaceM + 2)
-            // Exactly the screen's width: a line that cannot wrap would otherwise widen the whole page.
-            .containerRelativeFrame(.horizontal, alignment: .leading)
         }
         // Links in the memo's ink, with their underline, not the system's blue.
         .tint(.ink)
@@ -605,6 +717,26 @@ struct MemoReader: View {
             step(steps)
         })
         .accessibilityAction(named: "메모 쓰기", startWriting)
+    }
+
+    private var lines: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if text.characters.isEmpty {
+                Text(placeholder).font(.system(size: 15)).foregroundStyle(.inkFaint)
+            }
+            ForEach(Array(MemoBlocks.of(text).enumerated()), id: \.offset) { index, block in
+                switch block {
+                case .line(let line): lineView(line)
+                case .table(_, let rows):
+                    TableBlock(rows: rows)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { tables[index] = $0 }
+                        .onDisappear { tables[index] = nil }
+                case .attachment(let ref): AttachmentCard(ref: ref, status: status(ref)) { open(ref) }
+                }
+            }
+        }
+        .padding(.horizontal, inset)
+        .padding(.vertical, Metrics.spaceM + 2)
     }
 
     @ViewBuilder private func lineView(_ line: AttributedSubstring) -> some View {
@@ -871,5 +1003,75 @@ private struct FormulaSheet: View {
         } else if let image = FormulaPicture.image(latex, size: size, display: draft.isDisplay, color: UIColor(Color.ink)) {
             Image(uiImage: image).accessibilityLabel("수식 \(latex)")
         }
+    }
+}
+
+/// An attached file handed to 파일 as it is (`fileExporter`); it is never read back.
+struct AttachedFile: FileDocument {
+    static let readableContentTypes: [UTType] = [.item]
+    let url: URL
+
+    init(url: URL) { self.url = url }
+
+    init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        try FileWrapper(url: url)
+    }
+}
+
+/// 할 일 가져오기…, as the Mac's `[[` box: ToDos found by their words, or a new one with them, to
+/// go in at the caret as a chip.
+private struct TodoPickSheet: View {
+    let memos: PhoneMemos
+    let close: () -> Void
+    @State private var query = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let found = memos.todos.search(query)
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("할 일 찾기", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 17))
+                .focused($focused)
+                .padding(Metrics.spaceL)
+                .overlay(alignment: .bottom) { Rectangle().fill(.ink).frame(height: Metrics.line) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(found, id: \.id) { item in
+                        row(item.title, detail: item.isDone ? "완료" : nil) { put(item.id) }
+                    }
+                    let typed = query.trimmingCharacters(in: .whitespaces)
+                    if !typed.isEmpty, let period = memos.period {
+                        row("‘\(typed)’ 새 할 일로 넣기", detail: TodoNames.short(period)) {
+                            memos.flush()
+                            if let item = memos.todos.add(typed, to: period, sourceNoteID: memos.noteID) { put(item.id) }
+                        }
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Color.paper)
+        .onAppear { focused = true }
+    }
+
+    private func row(_ title: String, detail: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(.system(size: 15)).foregroundStyle(.ink).lineLimit(2)
+                Spacer(minLength: Metrics.spaceM)
+                if let detail { Text(detail).font(.system(size: 13)).foregroundStyle(.inkSoft) }
+            }
+            .padding(.horizontal, Metrics.spaceL).padding(.vertical, Metrics.spaceM)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func put(_ id: UUID) {
+        close()
+        memos.insertChip(id)
     }
 }
