@@ -1,5 +1,7 @@
 package dev.yoom.simplify.core.widget
 
+import dev.yoom.simplify.core.sync.codePointCompare
+
 import dev.yoom.simplify.core.calendar.CalendarLook
 import dev.yoom.simplify.core.calendar.EventOccurrence
 import dev.yoom.simplify.core.design.Palette
@@ -101,7 +103,7 @@ object WidgetContent {
         val start = calendar.startOfDay(day)
         val end = calendar.addDays(start, 1)
         val bands = events.filter { it.isBand && it.start < end && it.end > start }
-            .sortedWith(compareBy<WidgetEvent> { it.start }.thenByDescending { it.end }.thenBy { it.title })
+            .sortedWith(compareBy<WidgetEvent> { it.start }.thenByDescending { it.end }.thenComparator { a, b -> codePointCompare(a.title, b.title) })
         val timed = events.filter { !it.isBand && it.start >= start && it.start < end }.sortedWith(byTime)
         val all = bands + timed
         return all.filter { !it.isCompleted } + all.filter { it.isCompleted }
@@ -269,5 +271,5 @@ object WidgetContent {
     /** A day's ToDos for a widget: unfinished in their order, finished below. */
     fun todoRows(entries: List<TodoEntry>): List<TodoEntry> = entries.filter { !it.isDone } + entries.filter { it.isDone }
 
-    private val byTime = compareBy<WidgetEvent> { it.start }.thenBy { it.title }
+    private val byTime = compareBy<WidgetEvent> { it.start }.thenComparator { a, b -> codePointCompare(a.title, b.title) }
 }

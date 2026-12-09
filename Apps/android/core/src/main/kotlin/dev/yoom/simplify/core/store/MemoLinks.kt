@@ -36,7 +36,9 @@ object MemoLinks {
         var authority = rest.substring(0, rest.indexOfAny(charArrayOf('/', '?', '#')).let { if (it < 0) rest.length else it })
         authority = authority.substringAfterLast('@')
         if (authority.startsWith("[")) return authority.substringBefore(']').drop(1)
-        return authority.substringBefore(':')
+        val port = authority.substringAfter(':', "")
+        // URL(string:) refuses a port that is not a number.
+        return if (port.all(Char::isDigit)) authority.substringBefore(':') else ""
     }
 
     /** A letter a link may be on: not a line break, nor a table's cell-splitting tab. */

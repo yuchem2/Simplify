@@ -47,7 +47,7 @@ object MemoChips {
             val hasBox = text.attributesAt(chip.range.start).todoBox
             val letters = text.substring(chip.range)
             val freshLetters = fresh.string
-            if (hasBox && dropFirstLetter(letters) == dropFirstLetter(freshLetters)) {
+            if (hasBox && nfc(dropFirstLetter(letters)) == nfc(dropFirstLetter(freshLetters))) {
                 // Only ticked or unticked: swap the box letter and keep the chip's formatting.
                 if (chip.todo.isDone == todo.isDone && Letters.at(letters, 0) == Letters.at(freshLetters, 0)) continue
                 val start = chip.range.start
@@ -57,13 +57,16 @@ object MemoChips {
                 text.update(TextRange(start, start + count)) { it.copy(todo = MemoTodo(chip.todo.id, todo.isDone)) }
                 text.update(TextRange(start, start + 1)) { it.copy(todoBox = true) }
                 changed = true
-            } else if (letters != freshLetters || chip.todo.isDone != todo.isDone || !hasBox) {
+            } else if (nfc(letters) != nfc(freshLetters) || chip.todo.isDone != todo.isDone || !hasBox) {
                 text.replace(chip.range, fresh)
                 changed = true
             }
         }
         return changed
     }
+
+    /** Swift's `==` treats composed and decomposed Hangul as the same text; Kotlin's does not. */
+    private fun nfc(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC)
 
     private fun dropFirstLetter(s: String) = if (s.isEmpty()) s else s.substring(Letters.next(s, 0))
 
@@ -78,7 +81,7 @@ object MemoChips {
             val name = title(chip.todo.id) ?: continue
             val letters = text.substring(chip.range)
             val expected = "${if (chip.todo.isDone) DONE_BOX else OPEN_BOX} $name"
-            if (letters == expected) continue
+            if (nfc(letters) == nfc(expected)) continue
             val found = letters.indexOf(expected)
             if (found < 0) {
                 strays.insert(chip.range)

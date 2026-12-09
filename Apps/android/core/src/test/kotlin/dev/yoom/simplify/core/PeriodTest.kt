@@ -121,4 +121,18 @@ class PeriodTest {
         assertNull(Period.of("2026-W1", WEEK, cal))
         assertNull(Period.of("nope", DAY, cal))
     }
+
+    /** Swift's `TimeZone(identifier:)` takes names, not offsets. */
+    @Test fun offsetsAreNotZoneNames() {
+        assertNull(SimplifyCalendar.zoneOrNull("+09:00"))
+        assertNull(SimplifyCalendar.zoneOrNull("Z"))
+        assertEquals(ZoneId.of("Asia/Seoul"), SimplifyCalendar.zoneOrNull("Asia/Seoul"))
+    }
+
+    /** A time daylight saving skips lands where the clocks jump, as Swift's `bySettingHour` does (measured: 07:00Z). */
+    @Test fun aSkippedWallTimeLandsOnTheJump() {
+        val ny = calendar("America/New_York")
+        assertEquals(java.time.Instant.parse("2026-03-08T07:00:00Z"), ny.wallTime(java.time.LocalDate.of(2026, 3, 8), java.time.LocalTime.of(2, 30)))
+        assertEquals(java.time.Instant.parse("2026-03-09T06:30:00Z"), ny.wallTime(java.time.LocalDate.of(2026, 3, 9), java.time.LocalTime.of(2, 30)))
+    }
 }

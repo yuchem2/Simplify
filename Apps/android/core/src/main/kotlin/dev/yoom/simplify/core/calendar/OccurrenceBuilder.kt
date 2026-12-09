@@ -1,5 +1,7 @@
 package dev.yoom.simplify.core.calendar
 
+import dev.yoom.simplify.core.sync.codePointCompare
+
 import dev.yoom.simplify.core.period.DateInterval
 import dev.yoom.simplify.core.period.SimplifyCalendar
 import dev.yoom.simplify.core.recurrence.RecurrenceExpander
@@ -60,7 +62,7 @@ object OccurrenceBuilder {
                 result += occurrence(event, start, end)
             }
         }
-        return result.sortedWith(compareBy({ it.start }, { if (it.isAllDay) 0 else 1 }, { it.title }))
+        return result.sortedWith(compareBy<EventOccurrence>({ it.start }, { if (it.isAllDay) 0 else 1 }).thenComparator { a, b -> codePointCompare(a.title, b.title) })
     }
 
     /** One entry of a day cell or day list. [continuesFromPrevious]/[continuesToNext]: a band from an earlier / to a later day. */

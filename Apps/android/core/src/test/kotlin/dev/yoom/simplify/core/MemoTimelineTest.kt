@@ -111,4 +111,16 @@ class MemoTimelineTest {
         val made = MemoLists.setKind(MemoLists.Kind.NUMBER, plain, TextRange.of(plain.length, 0))
         assertEquals("11.02 08:30 회의\n\t1. 안건", applied(made, plain))
     }
+
+    /** The stamp is in ASCII figures whatever the device's language, or it would not read back as a stamp. */
+    @Test fun theStampIgnoresTheDeviceLocale() {
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            val cal = dev.yoom.simplify.core.period.SimplifyCalendar(1, java.time.ZoneId.of("Asia/Seoul"))
+            assertEquals("11.03 09:05", MemoTimeline.stamp(cal.instant(2026, 11, 3), cal.instant(2026, 11, 3, 9, 5), cal))
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
 }

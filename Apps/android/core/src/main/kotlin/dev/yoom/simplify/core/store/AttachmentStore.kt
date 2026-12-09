@@ -1,5 +1,7 @@
 package dev.yoom.simplify.core.store
 
+import dev.yoom.simplify.core.calendar.swiftDate
+import dev.yoom.simplify.core.calendar.swiftSeconds
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -134,24 +136,14 @@ class AttachmentStore(val root: File) {
             return Listing(ids, downloaded, marks)
         }
 
-        // Swift's JSONEncoder dates: seconds since 2001-01-01 UTC.
-        private const val REFERENCE = 978_307_200L
-
-        private fun seconds(instant: Instant): Double = (instant.epochSecond - REFERENCE) + instant.nano / 1e9
-
-        private fun instant(seconds: Double): Instant {
-            val whole = Math.floor(seconds).toLong()
-            return Instant.ofEpochSecond(whole + REFERENCE, Math.round((seconds - whole) * 1e9))
-        }
-
-        /** `.pending.json` as Swift writes it: `{"<id>":{"launch":"…","since":<seconds since 2001>}}`. Local to this device. */
+        /** `.pending.json`: `{"<id>":{"launch":"…","since":<seconds since 2001>}}`. Local to this device, so the number need not match Swift's bytes. */
         internal fun writePending(pending: Map<String, MemoAttachments.Pending>): String =
-            JsonObject(pending.mapValues { (_, p) -> buildJsonObject { put("launch", p.launch); put("since", seconds(p.since)) } }).toString()
+            JsonObject(pending.mapValues { (_, p) -> buildJsonObject { put("launch", p.launch); put("since", p.since.swiftSeconds) } }).toString()
 
         internal fun readPending(text: String): Map<String, MemoAttachments.Pending> =
             Json.parseToJsonElement(text).jsonObject.mapValues { (_, value) ->
                 val o = value.jsonObject
-                MemoAttachments.Pending(instant(o.getValue("since").jsonPrimitive.double), (o.getValue("launch") as JsonPrimitive).content)
+                MemoAttachments.Pending(swiftDate(o.getValue("since").jsonPrimitive.double), (o.getValue("launch") as JsonPrimitive).content)
             }
 
         private fun writeAtomically(target: File, data: ByteArray) {

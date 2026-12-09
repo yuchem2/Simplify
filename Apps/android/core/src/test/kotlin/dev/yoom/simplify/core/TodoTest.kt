@@ -121,4 +121,12 @@ class TodoTest {
         assertNull(Period.of("2026-13", PeriodScope.MONTH, cal))
         assertNull(Period.of("nonsense", PeriodScope.DAY, cal))
     }
+
+    /** A chip whose letters are decomposed Hangul still matches its ToDo, as Swift's `==` treats them the same. */
+    @Test fun decomposedHangulIsTheSameChip() {
+        val id = UUID.randomUUID()
+        val decomposed = java.text.Normalizer.normalize("□ 숙소", java.text.Normalizer.Form.NFD)
+        val chip = AttributedText(decomposed, MemoAttrs(todo = MemoTodo(id, false)))
+        assertTrue(MemoChips.strays(chip) { "숙소" }.isEmpty)
+    }
 }

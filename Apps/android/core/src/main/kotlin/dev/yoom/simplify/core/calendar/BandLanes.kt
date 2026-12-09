@@ -1,5 +1,7 @@
 package dev.yoom.simplify.core.calendar
 
+import dev.yoom.simplify.core.sync.codePointCompare
+
 import dev.yoom.simplify.core.period.SimplifyCalendar
 import java.time.Instant
 
@@ -23,7 +25,7 @@ class BandLanes(occurrences: List<EventOccurrence>, days: List<Instant>, calenda
     init {
         val bands = occurrences.filter { it.isBand }.sortedWith(
             compareBy<EventOccurrence> { if (it.isCompleted) 1 else 0 }.thenBy { it.start }.thenByDescending { it.end }
-                .thenBy { it.title }.thenBy { it.id },
+                .thenComparator { a, b -> codePointCompare(a.title, b.title) }.thenBy { it.id },
         )
         val dayEnds = days.map { calendar.addDays(it, 1) }
         val taken = mutableListOf<BooleanArray>()

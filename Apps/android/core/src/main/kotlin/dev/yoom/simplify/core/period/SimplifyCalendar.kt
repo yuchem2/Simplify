@@ -3,6 +3,9 @@ package dev.yoom.simplify.core.period
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneOffset
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
@@ -44,6 +47,17 @@ data class SimplifyCalendar(val firstWeekday: Int = 1, val zone: ZoneId = ZoneId
     /** `calendar.dateComponents([.day], from:, to:).day`: whole days on the wall clock, truncated. */
     fun daysBetween(from: Instant, to: Instant): Int = ChronoUnit.DAYS.between(zoned(from), zoned(to)).toInt()
 
+    /**
+     * Swift's `date(bySettingHour:minute:second:of:)`: a wall time that daylight saving skips becomes the
+     * moment the clocks jump (02:30 → 03:00), where `ZonedDateTime.of` would shift it by the gap (03:30).
+     */
+    fun wallTime(day: LocalDate, time: LocalTime): Instant {
+        val local = LocalDateTime.of(day, time)
+        val rules = zone.rules
+        return if (rules.getValidOffsets(local).isEmpty()) rules.getTransition(local).instant
+        else ZonedDateTime.of(local, zone).toInstant()
+    }
+
     /** First day of the week holding [day]. */
     fun weekStart(day: LocalDate): LocalDate = day.with(weekFields.dayOfWeek(), 1)
 
@@ -61,7 +75,8 @@ data class SimplifyCalendar(val firstWeekday: Int = 1, val zone: ZoneId = ZoneId
         fun dayOfWeek(weekday: Int): DayOfWeek = DayOfWeek.of((weekday + 5) % 7 + 1)
 
         /** Swift's `TimeZone(identifier:)`: null for null or an unknown id. */
-        fun zoneOrNull(id: String?): ZoneId? = id?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+        fun zoneOrNull(id: String?): ZoneId? =
+            id?.let { runCatching { ZoneId.of(it) }.getOrNull() }?.takeIf { it !is ZoneOffset }
     }
 }
 

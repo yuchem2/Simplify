@@ -11,7 +11,7 @@ object MemoMarkdown {
     const val RULE = "────"
 
     // ICU's `\w` and `\s` are Unicode-wide; Java's are ASCII, so they are spelled out.
-    private const val W = "\\p{L}\\p{Nl}\\p{M}\\p{Nd}\\p{Pc}\\u200C\\u200D"
+    private const val W = "\\p{IsAlphabetic}\\p{M}\\p{Nd}\\p{Pc}\\u200C\\u200D"
     private const val S = "\\t\\n\\u000B\\f\\r\\u0085\\p{Z}"
 
     /**

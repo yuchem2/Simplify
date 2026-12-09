@@ -144,7 +144,8 @@ object SyncMerge {
         val top = MemoText.decodeIfReadable(winner) ?: return null
         val bottom = MemoText.decodeIfReadable(loser) ?: return null
         fun parts(text: AttributedText): Set<String> =
-            text.string.split(DIVIDER).map(::trimmed).filter { it.isNotEmpty() }.toSet()
+            text.string.split(DIVIDER).map(::trimmed).filter { it.isNotEmpty() }
+                .map { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFC) }.toSet()
         if (parts(top).containsAll(parts(bottom))) return winner
         val text = top.copy()
         while (text.length > 0) {

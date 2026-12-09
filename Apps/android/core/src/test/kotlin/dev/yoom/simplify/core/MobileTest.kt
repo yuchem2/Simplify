@@ -221,4 +221,9 @@ class MobileTest {
         ), lines)
         assertEquals(2, more)
     }
+
+    /** Swift reads the link's path as written, so an encoded date is not a day. */
+    @Test fun anEncodedPathIsNotADay() {
+        assertNull(AppLink.target("simplify://day/2026%2D12%2D25", cal))
+    }
 }

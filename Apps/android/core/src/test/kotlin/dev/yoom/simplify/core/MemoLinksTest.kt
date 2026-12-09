@@ -74,4 +74,10 @@ class MemoLinksTest {
         val back = MemoTablePaste.unclip(MemoTablePaste.clip(text)!!) { "t2" }
         assertEquals(listOf("https://figma.com/x"), back?.runs?.mapNotNull { it.attributes.link })
     }
+
+    /** URL(string:) refuses a port that is not a number. */
+    @Test fun aPortMustBeANumber() {
+        assertNull(MemoLinks.stored("https://a.com:abc/x"))
+        assertEquals("https://a.com:8080/x", MemoLinks.stored("https://a.com:8080/x"))
+    }
 }

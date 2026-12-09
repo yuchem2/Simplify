@@ -56,7 +56,8 @@ data class Recurrence(
             val parts = mutableMapOf<String, String>()
             for (pair in body.split(";").filter { it.isNotEmpty() }) {
                 val kv = pair.split("=", limit = 2)
-                if (kv.size != 2) return null
+                // Swift's split drops empty pieces, so `BYDAY=` has no value and the rule is unreadable.
+                if (kv.size != 2 || kv[0].isEmpty() || kv[1].isEmpty()) return null
                 parts[kv[0].uppercase()] = kv[1]
             }
             val frequency = parts.remove("FREQ")?.let { f -> Frequency.entries.firstOrNull { it.name == f.uppercase() } }

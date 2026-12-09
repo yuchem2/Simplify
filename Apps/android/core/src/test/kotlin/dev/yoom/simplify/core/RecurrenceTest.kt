@@ -163,4 +163,10 @@ class RecurrenceTest {
         assertNull(Recurrence.parse("RRULE:FREQ=WEEKLY;BYMONTHDAY=1", cal))
         assertNotNull(Recurrence.parse("RRULE:FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=8", cal))
     }
+
+    /** Swift drops an empty value, so the rule is unreadable and the server expands it. */
+    @Test fun anEmptyValueMakesTheRuleUnreadable() {
+        assertNull(Recurrence.parse("RRULE:FREQ=WEEKLY;BYDAY=", cal))
+        assertNull(Recurrence.parse("RRULE:FREQ=MONTHLY;BYMONTHDAY=", cal))
+    }
 }

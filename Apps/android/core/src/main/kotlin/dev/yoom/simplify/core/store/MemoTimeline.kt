@@ -89,7 +89,7 @@ object MemoTimeline {
     fun stamp(day: Instant, now: Instant, calendar: SimplifyCalendar): String {
         val date = calendar.zoned(day)
         val time = calendar.zoned(now)
-        return "%02d.%02d %02d:%02d".format(date.monthValue, date.dayOfMonth, time.hour, time.minute)
+        return String.format(java.util.Locale.ROOT, "%02d.%02d %02d:%02d", date.monthValue, date.dayOfMonth, time.hour, time.minute)
     }
 
     /** The day a new timeline line names: a day memo's own day; for a week or month memo today, or the chosen day when today is outside it. */

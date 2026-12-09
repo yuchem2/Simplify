@@ -1,5 +1,7 @@
 package dev.yoom.simplify.core.calendar
 
+import dev.yoom.simplify.core.sync.codePointCompare
+
 import dev.yoom.simplify.core.period.SimplifyCalendar
 import java.time.Duration
 import java.time.Instant
@@ -23,7 +25,7 @@ object TimedLayout {
         val pieces = occurrences
             .filter { !it.isBand && it.start < dayEnd && (it.end > day || it.start >= day) }
             .map { Piece(it, maxOf(it.start, day), minOf(maxOf(it.end, it.start), dayEnd)) }
-            .sortedWith(compareBy<Piece> { it.start }.thenByDescending { it.end }.thenBy { it.occurrence.title }.thenBy { it.occurrence.id })
+            .sortedWith(compareBy<Piece> { it.start }.thenByDescending { it.end }.thenComparator { a, b -> codePointCompare(a.occurrence.title, b.occurrence.title) }.thenBy { it.occurrence.id })
 
         val result = mutableListOf<Block>()
         val group = mutableListOf<Pair<Piece, Int>>()

@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.util.UUID
 
 /** Which ToDo a chip stands for, and whether it was done when the chip was last drawn. The ToDo itself is the truth. */
@@ -101,7 +103,7 @@ object MemoText {
 
     /** Swift's `Codable` decoding: a wrong type under `t b i k m s c h td tx tb` makes the memo unreadable; under the newer keys it is left out. */
     private fun read(data: ByteArray): Document? = try {
-        val root = Json.parseToJsonElement(data.toString(Charsets.UTF_8)) as? JsonObject ?: throw Unreadable()
+        val root = Json.parseToJsonElement(strictUtf8(data)) as? JsonObject ?: throw Unreadable()
         val v = (root["v"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull() ?: throw Unreadable()
         val runs = (root["runs"] as? JsonArray ?: throw Unreadable()).map { element ->
             val o = element as? JsonObject ?: throw Unreadable()
@@ -120,6 +122,10 @@ object MemoText {
     } catch (_: Exception) {
         null
     }
+
+    // Swift's JSONDecoder refuses damaged UTF-8 rather than reading U+FFFD that a save would then keep.
+    private fun strictUtf8(data: ByteArray): String =
+        Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data)).toString()
 
     private fun string(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString && e !is JsonNull }?.content
     private fun bool(e: JsonElement?): Boolean? =

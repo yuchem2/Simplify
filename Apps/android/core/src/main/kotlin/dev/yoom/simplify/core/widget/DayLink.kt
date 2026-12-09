@@ -22,7 +22,7 @@ object DayLink {
 
     /** The path's day; `DayKey.date` would read 2026-02-31 as nothing or another day, so only a key that comes back unchanged counts. */
     internal fun dayOf(uri: URI, calendar: SimplifyCalendar): Instant? {
-        val key = (uri.path ?: return null).trim('/')
+        val key = (uri.rawPath ?: return null).trim('/')
         val day = DayKey.date(key, calendar) ?: return null
         return day.takeIf { DayKey.key(it, calendar) == key }
     }

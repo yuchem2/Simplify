@@ -17,7 +17,6 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.UUID
@@ -157,7 +156,7 @@ data class EventDraft(
             return first to calendar.addDays(first, days.toLong())
         }
         val time = cal.zoned(start).toLocalTime().withNano(0)
-        val first = ZonedDateTime.of(day, time, cal.zone).toInstant()
+        val first = cal.wallTime(day, time)
         return first to first + Duration.between(start, end)
     }
 

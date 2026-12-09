@@ -96,8 +96,6 @@ data class PendingWrite(
  * at once. It follows the providers' rules closely enough to look right until the next sync replaces it.
  */
 object PendingOverlay {
-    /** Foundation's `Date.distantPast` (year 1); unlike `Instant.MIN` it still converts to a date. */
-    private val DISTANT_PAST: Instant = Instant.parse("0001-01-01T00:00:00Z")
 
     fun apply(writes: List<PendingWrite>, snapshots: List<EventSnapshot>, calendar: SimplifyCalendar): List<EventSnapshot> =
         writes.fold(snapshots) { acc, write -> apply(write, acc, calendar) }

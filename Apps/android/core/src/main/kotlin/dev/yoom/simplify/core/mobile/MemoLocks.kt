@@ -117,18 +117,20 @@ class MemoEditGate {
         data object Refused : Outcome
     }
 
-    var accepted: AttributedText = AttributedText()
-        private set
+    private var current = AttributedText()
+
+    /** A copy, so a caller editing it cannot move the lock check. */
+    val accepted: AttributedText get() = current.copy()
 
     /** The app shows [text] now (a memo opened, read afresh, a chip ticked). */
     fun load(text: AttributedText) {
-        accepted = text.copy()
+        current = text.copy()
     }
 
     fun edit(text: AttributedText): Outcome {
-        if (text == accepted) return Outcome.Unchanged
-        val kept = MemoLocks.accept(text, accepted) ?: return Outcome.Refused
-        accepted = kept
+        if (text == current) return Outcome.Unchanged
+        val kept = MemoLocks.accept(text, current) ?: return Outcome.Refused
+        current = kept
         return Outcome.Accepted(kept.copy())
     }
 }

@@ -37,7 +37,7 @@ fun swiftDate(seconds: Double): Instant {
 /** Swift's `timeIntervalSinceReferenceDate`. */
 val Instant.swiftSeconds: Double get() = (epochSecond - REFERENCE) + nano / 1e9
 
-/** Swift's `Date.distantPast` (year 1, `-63114076800`). */
+/** Swift's `Date.distantPast`: `-63114076800`, 1 January of year 1 in the Julian calendar. */
 val DISTANT_PAST: Instant = swiftDate(-63_114_076_800.0)
 
 /** `Date`: seconds since 2001-01-01 UTC, as a number. */

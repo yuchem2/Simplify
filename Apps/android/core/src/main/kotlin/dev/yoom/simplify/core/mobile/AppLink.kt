@@ -52,7 +52,8 @@ object AppLink {
         return Target(tab, day, scope, note)
     }
 
-    private fun decode(text: String): String = runCatching { URLDecoder.decode(text, Charsets.UTF_8) }.getOrDefault(text)
+    // Swift's queryItems keep `+`; URLDecoder would make it a space.
+    private fun decode(text: String): String = runCatching { URLDecoder.decode(text.replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(text)
 }
 
 /** The phone's picked day, which 달력, 메모 and 할 일 share: ‹ › move it by the period on screen. */

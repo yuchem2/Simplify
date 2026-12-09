@@ -9,6 +9,7 @@ import dev.yoom.simplify.core.store.MemoAttrs
 import dev.yoom.simplify.core.store.MemoParagraph
 import dev.yoom.simplify.core.store.MemoScript
 import dev.yoom.simplify.core.store.MemoText
+import dev.yoom.simplify.core.sync.SyncMerge
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -148,5 +149,23 @@ class MemoTest {
         assertEquals(4, Letters.count("👨‍👩‍👧한\u1100\u1161\r\n"))
         assertEquals(listOf(TextRange(0, 1), TextRange(3, 4)), MemoTodoLines.lines("a\r\nb"))
         assertTrue(Letters.isBlank(" \u3000\n\u00A0") && !Letters.isBlank("\u200B"))
+    }
+
+    @Test fun damagedUtf8IsUnreadable() {
+        val bytes = """{"runs":[{"t":"가"}],"v":1}""".toByteArray().toMutableList()
+        bytes.add(bytes.indexOf('}'.code.toByte()) - 1, 0xFF.toByte())
+        assertNull(MemoText.decodeIfReadable(bytes.toByteArray()))
+    }
+
+    @Test fun formattingHalfAnEmojiKeepsTheEmoji() {
+        val text = AttributedText("a😀b")
+        text.update(TextRange(0, 2)) { it.copy(bold = true) }
+        assertEquals("a😀b", MemoText.decode(MemoText.encode(text)).string)
+    }
+
+    @Test fun aDecomposedCopyIsNotJoinedAgain() {
+        val winner = MemoText.encode(t("한글 메모"))!!
+        val loser = MemoText.encode(t(java.text.Normalizer.normalize("한글 메모", java.text.Normalizer.Form.NFD)))!!
+        assertEquals(winner.toList(), SyncMerge.joined(winner, loser)?.toList())
     }
 }

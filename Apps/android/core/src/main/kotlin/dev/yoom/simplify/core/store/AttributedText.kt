@@ -282,7 +282,12 @@ class AttributedText private constructor(private val chars: StringBuilder, priva
 
     /** Changes every letter's attributes in [range], as Swift's `text[range][Key.self] = value`. */
     fun update(range: TextRange, change: (MemoAttrs) -> MemoAttrs) {
-        for (i in range.start until range.end) attrs[i] = change(attrs[i])
+        // Swift's ranges never split a scalar; a split pair would write as two `?` in the body.
+        var start = range.start
+        var end = range.end
+        if (start in 1 until length && chars[start].isLowSurrogate() && chars[start - 1].isHighSurrogate()) start--
+        if (end in 1 until length && chars[end].isLowSurrogate() && chars[end - 1].isHighSurrogate()) end++
+        for (i in start until end) attrs[i] = change(attrs[i])
     }
 
     fun update(ranges: RangeSet, change: (MemoAttrs) -> MemoAttrs) = ranges.ranges.forEach { update(it, change) }

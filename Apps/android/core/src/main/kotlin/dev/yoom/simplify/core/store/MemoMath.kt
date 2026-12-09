@@ -8,6 +8,8 @@ import dev.yoom.simplify.core.mobile.MemoLocks
  * Nothing new is stored for either.
  */
 object MemoMath {
+    private val LONE_NEWLINE = Regex("(?<!\r)\n")
+
     /** The letters a formula line starts with. */
     const val DISPLAY_MARK = "$$ "
 
@@ -53,9 +55,9 @@ object MemoMath {
             val a = run.attributes
             val script = a.script
             if (a.math && script != null) {
-                // Each line on its own: a formula never takes in a line break.
+                // Each line on its own: a formula never takes in a line break. `\r\n` is one letter in Swift, not a break here.
                 val mark = if (script == MemoScript.RAISED) "^" else "_"
-                val lines = text.substring(run.range).split("\n")
+                val lines = text.substring(run.range).split(LONE_NEWLINE)
                 result.append(AttributedText(lines.joinToString("\n") { if (it.isEmpty()) "" else "$mark{$it}" }, a.copy(script = null)))
             } else {
                 result.append(text[run.range])

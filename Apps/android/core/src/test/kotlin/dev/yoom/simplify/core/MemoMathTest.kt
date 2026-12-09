@@ -104,4 +104,9 @@ class MemoMathTest {
         assertEquals(text, MemoText.decode(MemoText.encode(text)))
         assertTrue(MemoText.encode(text)!!.toString(Charsets.UTF_8).contains(""""v":1"""))
     }
+
+    /** `\r\n` is one letter in Swift, so it does not split the formula. */
+    @Test fun aScriptKeepsACarriageReturnLineFeedInside() {
+        assertEquals("_{a\r\nb}", MemoMath.upgradingScripts(t("a\r\nb", MemoAttrs(math = true, script = MemoScript.LOWERED))).string)
+    }
 }
