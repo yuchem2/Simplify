@@ -2,6 +2,7 @@ package dev.yoom.simplify.core.period
 
 import java.time.Instant
 import java.time.LocalDate
+import java.util.Locale
 
 /** How long a diary page lasts: one day, one week, or one month. Raw values match Swift's `PeriodScope`. */
 enum class PeriodScope(val raw: String) {
@@ -50,13 +51,13 @@ class Period private constructor(val scope: PeriodScope, val firstDay: LocalDate
 
     val key: String
         get() = when (scope) {
-            PeriodScope.DAY -> "%04d-%02d-%02d".format(firstDay.year, firstDay.monthValue, firstDay.dayOfMonth)
+            PeriodScope.DAY -> String.format(Locale.ROOT, "%04d-%02d-%02d", firstDay.year, firstDay.monthValue, firstDay.dayOfMonth)
             PeriodScope.WEEK -> {
                 // The Sunday week this week starts in; the same week for Sunday-first calendars.
                 val w = SimplifyCalendar.sundayWeeks
-                "%04d-W%02d".format(firstDay.get(w.weekBasedYear()), firstDay.get(w.weekOfWeekBasedYear()))
+                String.format(Locale.ROOT, "%04d-W%02d", firstDay.get(w.weekBasedYear()), firstDay.get(w.weekOfWeekBasedYear()))
             }
-            PeriodScope.MONTH -> "%04d-%02d".format(firstDay.year, firstDay.monthValue)
+            PeriodScope.MONTH -> String.format(Locale.ROOT, "%04d-%02d", firstDay.year, firstDay.monthValue)
         }
 
     /** Heading: `10월 26일 월요일`, `10월 4주차`, `2026년 10월`. */
