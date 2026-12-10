@@ -9,6 +9,9 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -437,8 +440,7 @@ private fun DaySection(app: PhoneApp, facts: DiaryFacts, scroll: ScrollState, fo
     val calendars = app.calendars
     val c = Ink.colors
     val slots = calendars.slots[model.selectedDay].orEmpty()
-    // Open, the list holds still so a swipe up on it folds the month; folded, it scrolls.
-    Column(modifier.fillMaxWidth().verticalScroll(scroll, enabled = folded).padding(horizontal = Metrics.spaceXl).padding(top = Metrics.spaceM)) {
+    val header: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().padding(bottom = Metrics.spaceS)) {
             Text(dev.yoom.simplify.ui.longDay(model.selectedDay, model.calendar), style = system(12f, FontWeight.W600))
             Spacer(Modifier.weight(1f))
@@ -452,12 +454,15 @@ private fun DaySection(app: PhoneApp, facts: DiaryFacts, scroll: ScrollState, fo
         } else if (slots.isEmpty()) {
             Text("일정 없음", Modifier.padding(vertical = Metrics.spaceS), style = system(14f), color = c.inkSoft)
         }
-        slots.forEachIndexed { index, slot ->
-            if (index > 0) Hairline()
-            EventRow(slot.occurrence, calendars.sources[slot.occurrence.sourceID], model.calendar, calendars.isUnsent(slot.occurrence),
-                Modifier.tapOnly { open(slot.occurrence) })
-        }
-        // A tap, not a click: a sideways swipe over it turns the month and never opens 메모.
+    }
+    val row: @Composable (Int) -> Unit = { index ->
+        val slot = slots[index]
+        if (index > 0) Hairline()
+        EventRow(slot.occurrence, calendars.sources[slot.occurrence.sourceID], model.calendar, calendars.isUnsent(slot.occurrence),
+            Modifier.tapOnly { open(slot.occurrence) })
+    }
+    // A tap, not a click: a sideways swipe over it turns the month and never opens 메모.
+    val summary: @Composable () -> Unit = {
         Column(Modifier.padding(top = Metrics.spaceS)) {
             Hairline()
             Row(
@@ -471,6 +476,52 @@ private fun DaySection(app: PhoneApp, facts: DiaryFacts, scroll: ScrollState, fo
                 }
                 Text("›", style = chevron(13f), color = c.inkSoft)
             }
+        }
+    }
+    val inset = Modifier.padding(horizontal = Metrics.spaceXl).padding(top = Metrics.spaceM)
+    if (folded) {
+        Column(modifier.fillMaxWidth().verticalScroll(scroll).then(inset)) {
+            header()
+            slots.indices.forEach { row(it) }
+            summary()
+        }
+    } else {
+        // Open, the list holds still so a swipe up on it folds the month; what does not fit whole is told, not cut.
+        FittingList(slots.size, header, row, summary, modifier.fillMaxWidth().clipToBounds().then(inset)) { hidden ->
+            Column(Modifier.tapOnly("달 접기") { model.isMonthFolded = true }) {
+                Hairline()
+                Text("일정 ${hidden}개 더 · 위로 밀어 보기", Modifier.padding(vertical = Metrics.spaceS), style = system(12f), color = c.inkSoft)
+            }
+        }
+    }
+}
+
+/**
+ * [header], the [count] rows and [footer] top to bottom when they all fit; otherwise the rows that fit whole and
+ * [more] with how many are left, so no row shows cut in half (docs/MOBILE_SCREENS.md §1.1).
+ */
+@Composable
+private fun FittingList(count: Int, header: @Composable () -> Unit, row: @Composable (Int) -> Unit, footer: @Composable () -> Unit,
+                        modifier: Modifier, more: @Composable (Int) -> Unit) {
+    SubcomposeLayout(modifier) { constraints ->
+        val loose = constraints.copy(minWidth = constraints.maxWidth, minHeight = 0, maxHeight = Constraints.Infinity)
+        fun measure(key: Any, content: @Composable () -> Unit) = subcompose(key) { Column { content() } }.map { it.measure(loose) }
+        val head = measure("header", header)
+        val rows = (0 until count).map { measure("row$it") { row(it) } }
+        val foot = measure("footer", footer)
+        fun height(list: List<androidx.compose.ui.layout.Placeable>) = list.sumOf { it.height }
+        val all = height(head) + rows.sumOf(::height) + height(foot)
+        val placed = if (all <= constraints.maxHeight) head + rows.flatten() + foot else {
+            val rest = measure("more") { more(count) }
+            var room = constraints.maxHeight - height(head) - height(rest)
+            val shown = rows.takeWhile { room -= height(it); room >= 0 }
+            // Every row fits but not the summary under them: it waits for the fold, with nothing to tell.
+            val tail = if (shown.size == count) emptyList() else measure("more-n") { more(count - shown.size) }
+            head + shown.flatten() + tail
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            var y = 0
+            placed.forEach { it.placeRelative(0, y); y += it.height }
         }
     }
 }
