@@ -10,6 +10,7 @@ import dev.yoom.simplify.core.calendar.OccurrenceBuilder
 import dev.yoom.simplify.core.calendar.PendingOverlay
 import dev.yoom.simplify.core.calendar.PendingWrite
 import dev.yoom.simplify.core.calendar.RemoteCalendar
+import dev.yoom.simplify.core.calendar.UnsentWrites
 import dev.yoom.simplify.core.google.CalendarSyncError
 import dev.yoom.simplify.core.period.DateInterval
 import dev.yoom.simplify.core.period.SimplifyCalendar
@@ -345,5 +346,22 @@ class EventWriterTest {
         assertEquals("/123/calendars/work/u1.ics", made.resourceHref)
         assertEquals("i|w:u1", made.id)
         assertFalse(made.isAllDay)
+    }
+}
+
+/** The words of `UnsentWrites.swift`'s list (no Swift tests; its views read them). */
+class UnsentWritesTest {
+    @Test fun unsentWritesAreDescribed() {
+        val waiting = PendingWrite(UUID.randomUUID(), EventWriterTest.ACCOUNT, EventWriterTest.google, PendingWrite.Kind.Delete(EditScope.AllOccurrences),
+            EventWriterTest.event("A", "운동"), null, Instant.now())
+        val failed = waiting.copy(kind = PendingWrite.Kind.Update(EditScope.AllOccurrences), status = PendingWrite.Status.Failed(CalendarSyncError.ReadOnly))
+        assertEquals("보내기 대기 1건", UnsentWrites.label(listOf(waiting)))
+        assertEquals("보내지 못한 일정 1건", UnsentWrites.label(listOf(waiting, failed)))
+        assertEquals("운동", UnsentWrites.title(waiting))
+        assertEquals("지움 · 업무 · 연결되면 보내요", UnsentWrites.detail(waiting, "업무", isOffline = true))
+        assertEquals("고침 · 보내지 못했어요: 읽기 전용 캘린더라 고칠 수 없어요.", UnsentWrites.detail(failed, null, isOffline = false))
+        val now = Instant.parse("2026-11-05T06:42:30Z")
+        assertEquals("방금 맞춤", UnsentWrites.syncedText(now.minusSeconds(30), now))
+        assertEquals("오후 3:42에 맞춤", UnsentWrites.syncedText(now.minusSeconds(30), now.plusSeconds(120), seoul.zone))
     }
 }

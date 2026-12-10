@@ -1,5 +1,10 @@
 package dev.yoom.simplify.core
 
+import dev.yoom.simplify.core.GoogleWriteTest.Companion.obj
+import dev.yoom.simplify.core.GoogleWriteTest.Companion.string
+import dev.yoom.simplify.core.GoogleWriteTest.Companion.strings
+import dev.yoom.simplify.core.caldav.createEvent
+import dev.yoom.simplify.core.caldav.updateEvent
 import dev.yoom.simplify.core.calendar.DayKey
 import dev.yoom.simplify.core.calendar.EditScope
 import dev.yoom.simplify.core.calendar.EventDraft
@@ -10,6 +15,8 @@ import dev.yoom.simplify.core.calendar.PendingWrite
 import dev.yoom.simplify.core.calendar.RepeatEnd
 import dev.yoom.simplify.core.calendar.RepeatPreset
 import dev.yoom.simplify.core.calendar.SwiftJson
+import dev.yoom.simplify.core.google.createEvent
+import dev.yoom.simplify.core.google.updateEvent
 import dev.yoom.simplify.core.period.DateInterval
 import dev.yoom.simplify.core.recurrence.Recurrence
 import kotlinx.serialization.json.JsonObject
@@ -23,10 +30,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Port of RepeatEndTests.swift: when a repeating event stops (안 함 / 날짜 / 횟수, written as UNTIL or COUNT).
- * Skipped from `RepeatEndWriteTests`: the Google and CalDAV write cases (`googleCreateSendsTheEnd`,
- * `googleEndOnlyKeepsTheRest`, `googleSplitCountsFromTheFirst`, `calDAVEndOnlyKeepsSkippedAndChangedOccurrences`,
- * `calDAVSplitCountsFromTheFirst`, `calDAVCreateWritesTheEnd`), which need the network providers (A2).
+ * Port of RepeatEndTests.swift, with `RepeatEndWriteTests`: when a repeating event stops (안 함 / 날짜 / 횟수,
+ * written as UNTIL or COUNT).
  */
 class RepeatEndTest {
     private fun timed(end: RepeatEnd, zone: String? = null) =
@@ -118,6 +123,119 @@ class RepeatEndTest {
         assertNull(preset("RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=10"))
         assertNull(preset("RRULE:FREQ=WEEKLY;BYDAY=MO,WE"))
         assertNull(preset("RRULE:FREQ=MONTHLY;BYDAY=1TH"))
+    }
+
+    // RepeatEndWriteTests: Google
+
+    /** The ten-week Google series, with one week skipped. */
+    private val googleMaster = """{"id":"s1","summary":"주간 회의","start":{"dateTime":"2026-10-01T09:00:00+09:00","timeZone":"Asia/Seoul"},""" +
+        """"end":{"dateTime":"2026-10-01T10:00:00+09:00","timeZone":"Asia/Seoul"},""" +
+        """"recurrence":["RRULE:FREQ=WEEKLY;COUNT=10","EXDATE;TZID=Asia/Seoul:20261015T090000"]}"""
+
+    private val reference = GoogleWriteTest.reference
+
+    @Test fun googleCreateSendsTheEnd() {
+        val (api, http) = GoogleWriteTest.server(googleMaster)
+        val draft = EventDraft("점심", false, kst(11, 5, 12), kst(11, 5, 13), repeatRule = RepeatPreset.WEEKLY, repeatEnd = RepeatEnd.Count(4))
+        api.createEvent(draft, "abc123", reference, seoul)
+        assertEquals(listOf("RRULE:FREQ=WEEKLY;COUNT=4"), GoogleWriteTest.body(http.requests[0]).strings("recurrence"))
+    }
+
+    /** A new end on every occurrence keeps the skipped week. */
+    @Test fun googleEndOnlyKeepsTheRest() {
+        val (api, http) = GoogleWriteTest.server(googleMaster)
+        val series = GoogleWriteTest.series(googleMaster)
+        val draft = EventDraft.editing(series, kst(11, 5, 9), seoul)
+        assertEquals(RepeatEnd.Count(10), draft.repeatEnd)
+        draft.repeatEnd = RepeatEnd.Until(kst(12, 16))
+        api.updateEvent(series, draft, EditScope.AllOccurrences, reference, seoul)
+        val sent = GoogleWriteTest.body(http.requests[1])
+        assertEquals(listOf("RRULE:FREQ=WEEKLY;UNTIL=20261216T145959Z", "EXDATE;TZID=Asia/Seoul:20261015T090000"), sent.strings("recurrence"))
+        // The series does not move.
+        assertEquals("2026-10-01T09:00:00+09:00", sent.obj("start")?.string("dateTime"))
+
+        // The same end sends no rule.
+        api.updateEvent(series, EventDraft.editing(series, kst(11, 5, 9), seoul), EditScope.AllOccurrences, reference, seoul)
+        assertNull(GoogleWriteTest.body(http.requests[3])["recurrence"])
+    }
+
+    /** The count picked is the whole series': after a split at the sixth week, the new part makes the rest. */
+    @Test fun googleSplitCountsFromTheFirst() {
+        val (api, http) = GoogleWriteTest.server(googleMaster)
+        val series = GoogleWriteTest.series(googleMaster)
+        val draft = EventDraft.editing(series, kst(11, 5, 9), seoul)
+        draft.title = "새 주간 회의"
+        draft.repeatEnd = RepeatEnd.Count(12)
+        api.updateEvent(series, draft, EditScope.ThisAndFollowing(kst(11, 5, 9)), reference, seoul)
+        // Five occurrences came before 11/5 (10/15 skipped still counts, as COUNT does).
+        assertEquals(listOf("RRULE:FREQ=WEEKLY;COUNT=7", "EXDATE;TZID=Asia/Seoul:20261015T090000"), GoogleWriteTest.body(http.requests[1]).strings("recurrence"))
+        assertEquals(
+            GoogleWriteTest.recurrenceOnly("RRULE:FREQ=WEEKLY;UNTIL=20261104T235959Z", "EXDATE;TZID=Asia/Seoul:20261015T090000"),
+            GoogleWriteTest.body(http.requests[2]),
+        )
+
+        // Another preset with a count: the new rule alone, its count less what came before.
+        draft.repeatRule = RepeatPreset.DAILY
+        api.updateEvent(series, draft, EditScope.ThisAndFollowing(kst(11, 5, 9)), reference, seoul)
+        assertEquals(listOf("RRULE:FREQ=DAILY;COUNT=7"), GoogleWriteTest.body(http.requests[4]).strings("recurrence"))
+
+        // A date end is the same date in both.
+        draft.repeatRule = RepeatPreset.WEEKLY
+        draft.repeatEnd = RepeatEnd.Until(kst(12, 16))
+        api.updateEvent(series, draft, EditScope.ThisAndFollowing(kst(11, 5, 9)), reference, seoul)
+        assertEquals(
+            listOf("RRULE:FREQ=WEEKLY;UNTIL=20261216T145959Z", "EXDATE;TZID=Asia/Seoul:20261015T090000"),
+            GoogleWriteTest.body(http.requests[7]).strings("recurrence"),
+        )
+    }
+
+    // RepeatEndWriteTests: CalDAV
+
+    @Test fun calDAVEndOnlyKeepsSkippedAndChangedOccurrences() {
+        val (client, store) = CalDAVWriteTest.setup()
+        val series = CalDAVWriteTest.master(store)
+        var draft = EventDraft.editing(series, kst(11, 5, 9), seoul)
+        assertEquals(RepeatEnd.Count(10), draft.repeatEnd)
+        draft.repeatEnd = RepeatEnd.Until(kst(12, 16))
+        client.updateEvent(series, draft, EditScope.AllOccurrences, CalDAVWriteTest.reference, seoul)
+        val ics = store.files.getValue(FakeDAVStore.PATH).first
+        assertTrue(ics.contains("RRULE:FREQ=WEEKLY;UNTIL=20261216T145959Z\r\n"))
+        assertTrue(ics.contains("EXDATE;TZID=Asia/Seoul:20261015T090000"))
+        assertTrue(ics.contains("RECURRENCE-ID;TZID=Asia/Seoul:20261008T090000"))
+        assertTrue(ics.contains("RECURRENCE-ID;TZID=Asia/Seoul:20261112T090000"))
+        assertEquals(kst(12, 16, 23, 59).plusSeconds(59), CalDAVWriteTest.master(store).recurrence?.until)
+
+        draft = EventDraft.editing(CalDAVWriteTest.master(store), kst(11, 5, 9), seoul)
+        assertEquals(RepeatEnd.Until(kst(12, 16)), draft.repeatEnd)
+        draft.repeatEnd = RepeatEnd.Never
+        client.updateEvent(CalDAVWriteTest.master(store), draft, EditScope.AllOccurrences, CalDAVWriteTest.reference, seoul)
+        assertTrue(store.files.getValue(FakeDAVStore.PATH).first.contains("RRULE:FREQ=WEEKLY\r\n"))
+    }
+
+    @Test fun calDAVSplitCountsFromTheFirst() {
+        val (client, store) = CalDAVWriteTest.setup()
+        val series = CalDAVWriteTest.master(store)
+        val draft = EventDraft.editing(series, kst(11, 5, 9), seoul)
+        draft.start = kst(11, 5, 10)
+        draft.end = kst(11, 5, 11)
+        draft.repeatEnd = RepeatEnd.Count(12)
+        client.updateEvent(series, draft, EditScope.ThisAndFollowing(kst(11, 5, 9)), CalDAVWriteTest.reference, seoul)
+        val newPath = store.files.keys.first { it != FakeDAVStore.PATH }
+        assertTrue(store.files.getValue(FakeDAVStore.PATH).first.contains("RRULE:FREQ=WEEKLY;UNTIL=20261104T235959Z"))
+        val new = store.files.getValue(newPath).first
+        assertTrue(new.contains("RRULE:FREQ=WEEKLY;COUNT=7"))
+        // The changed occurrence after the split goes with the new part.
+        assertTrue(new.contains("RECURRENCE-ID;TZID=Asia/Seoul:20261112T100000"))
+    }
+
+    @Test fun calDAVCreateWritesTheEnd() {
+        val (client, store) = CalDAVWriteTest.setup()
+        val draft = EventDraft("당번", true, kst(11, 16), kst(11, 17), repeatRule = RepeatPreset.WEEKLY, repeatEnd = RepeatEnd.Until(kst(12, 14)))
+        client.createEvent(draft, "new1", CalDAVWriteTest.reference, seoul)
+        val ics = store.files.getValue("/123/calendars/work/new1.ics").first
+        assertTrue(ics.contains("RRULE:FREQ=WEEKLY;UNTIL=20261214\r\n"))
+        val read = CalDAVWriteTest.events(store, "/123/calendars/work/new1.ics")[0]
+        assertEquals(RepeatEnd.Until(kst(12, 14)), RepeatEnd.of(read.recurrence, true, calendar = seoul))
     }
 
     // RepeatEndWriteTests: shown before the provider answers
