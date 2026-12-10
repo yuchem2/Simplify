@@ -63,14 +63,25 @@ object PhoneSample {
         val day = wide.calendar.instant(2026, 12, 7)
         wide.select(day)
         wide.memoLayout = if (shot == "wide-all") WideModel.MemoLayout.ALL else WideModel.MemoLayout.ONE
+        // Settings needs no events: open it now, so its shots never wait on the month being read.
+        if (shot == "wide-settings" || shot == "wide-general") {
+            wide.isSettingsOpen = true
+            return
+        }
         app.scope.launch {
-            delay(1500)
-            val occurrence = app.calendars.slots[day]?.drop(1)?.firstOrNull()?.occurrence ?: return@launch
+            // The day's events, read in behind the screen: wait for them up to 5 s.
+            var occurrence: dev.yoom.simplify.core.calendar.EventOccurrence? = null
+            for (i in 0 until 50) {
+                occurrence = app.calendars.slots[day]?.drop(1)?.firstOrNull()?.occurrence
+                if (occurrence != null) break
+                delay(100)
+            }
+            delay(300)
+            occurrence ?: return@launch
             val anchor = EventAnchor.row(occurrence.id, day, EventAnchor.Place.PANEL)
             when (shot) {
                 "wide-event" -> wide.openEvent(occurrence, day, anchor, app.calendars)
                 "wide-editor" -> wide.newEvent(day, app.calendars)
-                "wide-settings", "wide-general" -> wide.isSettingsOpen = true
                 "wide-scope" -> {
                     wide.openEvent(occurrence, day, anchor, app.calendars)
                     wide.edit(occurrence, app.calendars)
