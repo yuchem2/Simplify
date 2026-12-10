@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
@@ -169,14 +170,20 @@ private const val EVENT_DRAG_MIME = "application/vnd.dev.yoom.simplify.event-dra
  * Lets the event row be dragged to another day when its calendar can be written: a long press lifts it (the
  * iPad's drag), the row itself shows under the finger. [day] is the day this row is drawn on.
  */
+@Suppress("DEPRECATION")
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun Modifier.movesEvent(occurrence: EventOccurrence, day: Instant, calendars: CalendarController): Modifier =
     if (!calendars.isWritable(occurrence.sourceID)) this
-    else dragAndDropSource { _ ->
-        DragAndDropTransferData(
-            ClipData(ClipDescription(occurrence.title, arrayOf(EVENT_DRAG_MIME)), ClipData.Item(occurrence.id)),
-            localState = EventDragItem(occurrence.id, day),
-        )
-    }
+    // The detector form: the plain one waits for taps itself and eats the tap of the row's click around it.
+    // shortcut: this form is deprecated in Compose 1.13; move to a start detector once one can be passed.
+    else dragAndDropSource(block = {
+        detectDragGesturesAfterLongPress(onDragStart = {
+            startTransfer(DragAndDropTransferData(
+                ClipData(ClipDescription(occurrence.title, arrayOf(EVENT_DRAG_MIME)), ClipData.Item(occurrence.id)),
+                localState = EventDragItem(occurrence.id, day),
+            ))
+        }) { _, _ -> }
+    })
         // The row draws in its own layer: the source keeps a recording of what is under it for the lifted row, and
         // without a layer that recording goes stale when the row is picked (filled with ink).
         .graphicsLayer()
