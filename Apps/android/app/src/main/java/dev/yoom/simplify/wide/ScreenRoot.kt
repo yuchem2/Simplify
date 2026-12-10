@@ -36,13 +36,14 @@ private fun handOver(app: PhoneApp, toWide: Boolean) {
         // A memo being written on the phone's screen is saved now, and its keyboard goes with it.
         app.memos.flush()
         phone.isEditingMemo = false
-        wide.timeZoneDidChange()
+        // The sample keeps its own 오늘 (12월 7일), as [PhoneApp.clockChanged] does.
+        if (!app.services.isSample) wide.timeZoneDidChange()
         wide.takeSyncedSettings()
         wide.select(phone.selectedDay)
     } else {
         // What the settings box changed (the first weekday, the marks).
         phone.takeSyncedSettings()
-        phone.refreshToday()
+        if (!app.services.isSample) phone.refreshToday()
         phone.select(wide.selectedDay)
         // The wide screen may have shown a whole year; the phone's month is what it needs.
         app.calendars.show(phone.grid.weeks.flatten(), phone.calendar)
