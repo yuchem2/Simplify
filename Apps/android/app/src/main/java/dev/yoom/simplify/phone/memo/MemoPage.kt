@@ -115,13 +115,22 @@ fun MemoPage(app: PhoneApp) {
     }
 }
 
+/**
+ * The memo box: tabs, the letters read or written, the format bar and its sheets. The wide screen's panel
+ * (Swift's iPad `DayPanelMemo`) shows it for its own [period] without the tabs ([showsTabs]), as tall as its
+ * letters in 모아 보기 ([fitsText]), with no swipe to another day and no inset of its own.
+ */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun MemoBox(app: PhoneApp, model: PhoneModel, writing: Boolean, setWriting: (Boolean) -> Unit, finding: Boolean, setFinding: (Boolean) -> Unit) {
+internal fun MemoBox(
+    app: PhoneApp, model: PhoneModel, writing: Boolean, setWriting: (Boolean) -> Unit, finding: Boolean, setFinding: (Boolean) -> Unit,
+    period: Period = model.period, showsTabs: Boolean = true, fitsText: Boolean = false,
+) {
     val memos = app.memos
     val context = LocalContext.current
     val c = Ink.colors
-    val period = model.period
+    // The phone's page takes a note asked for from elsewhere (a widget, a ToDo); the panel opens its own.
+    val requestedNote = if (showsTabs) model.requestedNote else null
     var replacing by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf<PhoneMemos.LinkTarget?>(null) }
     var linkText by remember { mutableStateOf("") }
@@ -168,11 +177,11 @@ private fun MemoBox(app: PhoneApp, model: PhoneModel, writing: Boolean, setWriti
     LaunchedEffect(period.scope, period.key) {
         if (openedPeriod != null && openedPeriod != period) endEditing()
         openedPeriod = period
-        memos.open(period, model.requestedNote)
-        model.requestedNote = null
+        memos.open(period, requestedNote)
+        if (showsTabs) model.requestedNote = null
     }
-    LaunchedEffect(model.requestedNote) {
-        val note = model.requestedNote ?: return@LaunchedEffect
+    LaunchedEffect(requestedNote) {
+        val note = requestedNote ?: return@LaunchedEffect
         memos.open(period, note)
         model.requestedNote = null
     }
@@ -214,16 +223,16 @@ private fun MemoBox(app: PhoneApp, model: PhoneModel, writing: Boolean, setWriti
         setWriting(true)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        TabRow(memos, period, onRename = { renameText = it.name; renaming = it }, onDelete = { tab ->
+    Column(if (fitsText) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
+        if (showsTabs) TabRow(memos, period, onRename = { renameText = it.name; renaming = it }, onDelete = { tab ->
             val id = tab.id ?: return@TabRow
             if (memos.asksToDelete(id)) deleting = tab else memos.delete(id)
         })
-        if (!showsEditor && memos.tabs.any { it.id != null && it.name != PhoneMemos.periodName(period.scope) }) {
+        if (showsTabs && !showsEditor && memos.tabs.any { it.id != null && it.name != PhoneMemos.periodName(period.scope) }) {
             OnceHint(app, "hintMemoTabMenu", "메모 탭을 길게 누르면 이름 바꾸기·옮기기·지우기를 할 수 있어요.",
                 Modifier.padding(horizontal = Metrics.spaceL).padding(top = Metrics.spaceS))
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(if (fitsText) Modifier.fillMaxWidth() else Modifier.weight(1f).fillMaxWidth()) {
             if (memos.isUnreadable) {
                 Text("이 메모는 이 버전에서 열 수 없어요. 앱을 업데이트해 주세요.", Modifier.padding(Metrics.spaceXl), style = system(15f), color = c.inkSoft)
             } else {
@@ -235,7 +244,8 @@ private fun MemoBox(app: PhoneApp, model: PhoneModel, writing: Boolean, setWriti
                     onOpenLink = { address ->
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }
                     },
-                    modifier = Modifier.fillMaxSize().stepSwipe(!showsEditor) { model.step(it) },
+                    modifier = if (fitsText) Modifier.fillMaxWidth() else Modifier.fillMaxSize().stepSwipe(!showsEditor && showsTabs) { model.step(it) },
+                    inset = showsTabs,
                 )
             }
         }
