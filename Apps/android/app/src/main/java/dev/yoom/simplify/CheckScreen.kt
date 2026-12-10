@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -158,6 +160,14 @@ fun CheckScreen() {
     var applePassword by remember { mutableStateOf("") }
     var confirmEmpty by remember { mutableStateOf(false) }
 
+    var status by remember { mutableStateOf("") }
+    suspend fun refresh() {
+        status = withContext(Dispatchers.IO) {
+            "Drive: ${services.email("drive") ?: "연결 안 됨"} · 캘린더 계정: ${services.cache.accounts().joinToString { it.email }.ifEmpty { "없음" }}"
+        }
+    }
+    LaunchedEffect(Unit) { refresh() }
+
     fun run(label: String, block: suspend () -> String) {
         scope.launch {
             log.add(0, "… $label")
@@ -167,6 +177,7 @@ fun CheckScreen() {
                 "실패: ${e.message ?: e::class.simpleName}"
             }
             log.add(0, "$label → $text")
+            refresh()
         }
     }
 
@@ -200,9 +211,9 @@ fun CheckScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("A2 확인 화면", style = MaterialTheme.typography.titleLarge)
-        Text("Drive: ${services.email("drive") ?: "연결 안 됨"} · 캘린더 계정 ${services.cache.accounts().joinToString { it.email }.ifEmpty { "없음" }}")
+        Text(status)
 
         Text("메모·할 일 (Drive)", style = MaterialTheme.typography.titleMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
