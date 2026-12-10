@@ -200,7 +200,7 @@ class CalDAVClient(private val http: HTTPTransport, private val credentials: Cal
                 // Busy or a hiccup: wait 1, 2, 4 seconds, then give up.
                 response.status == 429 || response.status in 500..599 -> {
                     if (attempt >= 3) throw CalendarSyncError.Http(response.status)
-                    Thread.sleep(1000L shl attempt)
+                    Thread.sleep(1000L shl attempt) // callers wrap this in runInterruptible, so leaving stops the wait
                 }
                 else -> return response
             }

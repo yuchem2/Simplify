@@ -58,6 +58,7 @@ import dev.yoom.simplify.core.store.Todos
 import dev.yoom.simplify.core.sync.AttachmentSync
 import dev.yoom.simplify.core.sync.DiarySync
 import dev.yoom.simplify.core.sync.DriveSyncStore
+import dev.yoom.simplify.data.AppServices
 import dev.yoom.simplify.data.GoogleScopes
 import dev.yoom.simplify.data.KeystoreCredentialStore
 import dev.yoom.simplify.data.OkHttpTransport
@@ -76,19 +77,20 @@ import java.net.URI
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-// shortcut: A2 check screen only (sign-in, Drive listing, sync, test items), replaced by the real screens in A3.
+// shortcut: A2 check screen, reachable from 설정 in debug builds until A3 ends (Drive check and cleanup); delete then.
+// A2 check screen only (sign-in, Drive listing, sync, test items), replaced by the real screens in A3.
 
 /** Every test item starts with this, so cleaning up finds exactly what the checks made. */
 const val TEST_PREFIX = "[Simplify 테스트]"
 
-private class Services(context: Context) {
-    val app: Context = context.applicationContext
-    val http = OkHttpTransport()
-    val defaults = PreferenceDefaults(app)
-    val diary = RoomDiaryStore.open(app)
-    val cache = RoomCalendarCache.open(app)
-    val passwords = KeystoreCredentialStore(app)
-    val engine = CalendarSyncEngine(cache)
+private class Services(base: AppServices) {
+    val app = base.app
+    val http = base.http
+    val defaults = base.defaults
+    val diary = base.diary
+    val cache = base.cache
+    val passwords = base.passwords
+    val engine = base.engine
     val calendar = SimplifyCalendar()
     private var diarySync: DiarySync? = null
 
@@ -97,17 +99,7 @@ private class Services(context: Context) {
 
     fun diarySync(): DiarySync = diarySync ?: DiarySync(DriveSyncStore(http, driveSession()), diary, defaults).also { diarySync = it }
 
-    fun provider(accountID: String): CalendarProvider {
-        val account = cache.account(accountID) ?: error("계정 없음: $accountID")
-        return when (account.provider) {
-            CalendarProviderKind.GOOGLE -> GoogleProvider(GoogleCalendarAPI(http, PlayGoogleSession(app, account.email, GoogleScopes.CALENDAR)))
-            CalendarProviderKind.ICLOUD -> {
-                val creds = passwords.load(accountID) ?: error("암호 없음")
-                CalDAVProvider(CalDAVClient(http, creds), URI(creds.home ?: error("home 없음")))
-            }
-            CalendarProviderKind.REMINDERS -> error("Android에는 없음")
-        }
-    }
+    val provider = base::provider
 
     /** The signed-in Google account's `sub` and email, from the OpenID userinfo endpoint. */
     fun userInfo(token: String): Pair<String, String> {
@@ -176,9 +168,9 @@ private class Services(context: Context) {
 }
 
 @Composable
-fun CheckScreen() {
+fun CheckScreen(base: AppServices) {
     val context = LocalContext.current
-    val services = remember { Services(context) }
+    val services = remember { Services(base) }
     val scope = rememberCoroutineScope()
     val log = remember { mutableStateListOf<String>() }
     var pendingPurpose by remember { mutableStateOf("drive") }

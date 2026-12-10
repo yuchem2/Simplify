@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Paper behind the first frame, so opening shows no other colour; Compose draws everything else. -->
+    <style name="Simplify" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+    </style>
+    <color name="paper">#FFFFFF</color>
+</resources>

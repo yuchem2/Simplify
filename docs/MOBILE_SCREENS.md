@@ -197,7 +197,7 @@ iPhone 앱의 화면, 이동, 밀기 규칙, 상태, 위젯, 링크를 정해요
 
 | 요소 | 공통 규칙 | iOS | Android |
 | --- | --- | --- | --- |
-| 탭 넘기기 | 아래 탭으로만, 밀어서 넘기지 않음 | 직접 그린 아래 탭 + 고른 화면 하나(`switch`), 전환 애니메이션 없음 | `NavigationBar` + 고른 화면 하나(`HorizontalPager` 안 씀) |
+| 탭 넘기기 | 아래 탭으로만, 밀어서 넘기지 않음 | 직접 그린 아래 탭 + 고른 화면 하나(`switch`), 전환 애니메이션 없음 | 직접 그린 아래 탭(`TabBar`, Material `NavigationBar`의 알약 표시 안 씀) + 고른 화면 하나(`HorizontalPager` 안 씀) |
 | 가로 밀기 | 그 화면의 날짜 넘기기(§2). 손 뗄 때 옆 50pt 넘고 옆이 우세할 때만, 왼쪽 = 다음 | `simultaneousGesture(DragGesture)`(`stepSwipe`, `SwipeStep`). 메모 쓰는 중엔 `isEnabled: false`, 표 위는 시작 위치로 거름, 할 일은 목록 전체에 붙이고 할 일 메뉴는 `contextMenu` | `pointerInput { detectHorizontalDragGestures }`를 같은 곳에만. 할 일 메뉴는 길게 누르기로 |
 | 달 넘기기 | ‹ › 단추나 가로 밀기 | `StepTitle` 단추, 애니메이션 없음 | 같은 단추, 애니메이션 없음 |
 | 월 보기 접기·펼치기 | 위아래가 더 큰 끌기만(50pt 넘게) 접기·펼치기, 옆이 더 큰 끌기는 달 넘기기. 접힘은 앱이 켜 있는 동안만 | 월 보기 전체에 `simultaneousGesture(DragGesture)` 하나로 둘 다(목록 스크롤을 막지 않음). 펼친 동안 목록은 `.scrollDisabled`, 접은 뒤 목록 맨 위 당김은 `onScrollGeometryChange`. 높이는 `withAnimation`으로 접고 펼 때만 | 월 보기에 세로 `draggable`(또는 `nestedScroll`로 목록 맨 위 당김), 높이는 `animateDpAsState`를 접힘 값에만 |
@@ -210,7 +210,7 @@ iPhone 앱의 화면, 이동, 밀기 규칙, 상태, 위젯, 링크를 정해요
 | 알림 토스트 | NoticeBar 경고 + [보기], 6초. 사라진 뒤엔 달력 머리 줄 ↻/⚠ 표시로 목록 | 오버레이(`WriteFailureToast`), 머리 줄 표시는 `showsUnsentWrites`일 때 글자 단추 → `showsUnsentList` 시트 | SnackbarHost를 NoticeBar 모양으로, 머리 줄엔 같은 글자 단추 |
 | 일정 열기 | 쓸 수 있는 캘린더(`isWritable`)면 고치기 시트, 아니면 읽기 전용 상세(까닭은 `readOnlyReason`). 주 보기는 띠·시각 줄을 누르면 일정, 나머지는 날 고르기 | `.sheet(item:)` 둘(`EventSheet`, `EventDetailSheet`), 주 보기 시간 일정 둘 이상은 `Menu` | `ModalBottomSheet` 둘, 둘 이상은 `DropdownMenu` |
 | 캘린더 색·모양 | Mac `StylePop`과 같은 자동 + 9색 + 직접 색(`#rrggbb`) + 자동 + 9모양, `CalendarStyles`로 동기화 | 캘린더 줄 아래 펼침(`StylePicker`), 직접 색은 `ColorPicker` | 같은 펼침, 직접 색은 색 고르기 대화상자 |
-| 메모 본문 | 서식은 `MemoText` 형식 그대로, 수식은 시트로 넣고 고침, 첨부는 사진·파일로 넣고 Quick Look으로 열기, 표는 표 메뉴로 넣고 행·열 고침(타이핑으로는 모양을 못 바꿈), 조합 중인 글자는 건드리지 않음 | 직접 만든 TextKit 2 `UITextView`(`MemoTextEditor`, `MemoNSText`) | `BasicTextField` + 같은 형식 변환 (조합 중 `TextFieldValue.composition` 확인) |
+| 메모 본문 | 서식은 `MemoText` 형식 그대로, 수식은 시트로 넣고 고침, 첨부는 사진·파일로 넣고 Quick Look으로 열기, 표는 표 메뉴로 넣고 행·열 고침(타이핑으로는 모양을 못 바꿈), 조합 중인 글자는 건드리지 않음 | 직접 만든 TextKit 2 `UITextView`(`MemoTextEditor`, `MemoNSText`) | `AndroidView(EditText)` + Spannable(표·첨부·수식은 `ReplacementSpan`), 같은 형식 변환 (조합 중은 `BaseInputConnection.getComposingSpanStart`로 확인) |
 | 메모 서식 줄 | 키보드 위 한 줄, 옆으로 스크롤, 무리(글자·줄·넣기·찾기) 사이 가는 선. 고르는 것은 메뉴. 서식 결과는 `MemoFormat`·`MemoLists`(Kit)로 Mac과 같게 | `ScrollView(.horizontal)` + `Menu`(`FormatBar`) | `LazyRow`/`Row(horizontalScroll)` + `DropdownMenu` |
 | 메모 탭 메뉴 | 길게 누르기: 이름 바꾸기 · 앞으로/뒤로 옮기기 · 메모 지우기(글 있으면 한 번 묻기) | `contextMenu` + `alert`(이름) + `confirmationDialog`(지우기) | `combinedClickable(onLongClick)` + `DropdownMenu` + `AlertDialog` |
 | 메모 찾기 | 키보드 위 찾기 줄, `MemoFind`, 찾은 곳은 글자를 바꾸지 않고 그리기만 | TextKit 2 렌더링 속성(`addRenderingAttribute`) | `TextLayoutResult`로 바탕 그리기(`drawBehind`) |

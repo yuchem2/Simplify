@@ -3,14 +3,28 @@ package dev.yoom.simplify
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.unit.dp
+import dev.yoom.simplify.phone.PhoneRoot
 
 class MainActivity : ComponentActivity() {
+    private val phone get() = (application as SimplifyApplication).phone
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // A2: the check screen stands in until A3 brings the real ones.
-        setContent { MaterialTheme { CheckScreen() } }
+        enableEdgeToEdge()
+        // A4 brings the Mac screen from WIDE_MIN_WIDTH; until then the phone screen at every width.
+        setContent { PhoneRoot(phone) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        phone.resumed()
+    }
+
+    override fun onPause() {
+        phone.paused()
+        super.onPause()
     }
 }
 
