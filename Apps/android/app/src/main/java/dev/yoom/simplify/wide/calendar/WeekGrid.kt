@@ -228,7 +228,7 @@ private fun BandStrip(app: PhoneApp, wide: WideModel, days: List<Instant>) {
                         covered.forEach { day ->
                             val anchor = EventAnchor.row(occurrence.id, day, EventAnchor.Place.WEEK_GRID)
                             Box(Modifier.weight(1f).fillMaxHeight().plainClick { wide.openEvent(occurrence, day, anchor, calendars) }
-                                .semantics { if (day != covered.first()) invisibleToUser() })
+                                .semantics { if (day != covered.first()) invisibleToUser() else contentDescription = occurrence.title })
                         }
                     }
                 }
