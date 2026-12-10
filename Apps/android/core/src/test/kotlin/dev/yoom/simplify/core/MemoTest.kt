@@ -9,6 +9,12 @@ import dev.yoom.simplify.core.store.MemoAttrs
 import dev.yoom.simplify.core.store.MemoParagraph
 import dev.yoom.simplify.core.store.MemoScript
 import dev.yoom.simplify.core.store.MemoText
+import dev.yoom.simplify.core.store.Memos
+import dev.yoom.simplify.core.store.MemoryDiaryStore
+import dev.yoom.simplify.core.store.DiaryNote
+import dev.yoom.simplify.core.period.Period
+import dev.yoom.simplify.core.period.PeriodScope
+import java.time.Instant
 import dev.yoom.simplify.core.sync.SyncMerge
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -22,8 +28,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Port of MemoTests.swift (MemoText). Skipped: saveMakesUpdatesAndDeletesTheNote,
- * aPeriodsMemosStaySeparate, dayWeekAndMonthMemosAreKeptApart (SwiftData store);
+ * Port of MemoTests.swift. The store cases run over [MemoryDiaryStore];
  * otherAttributesAreDropped keeps only its memo half (no SwiftUI font/colour attributes here).
  */
 class MemoTest {
@@ -167,5 +172,62 @@ class MemoTest {
         val winner = MemoText.encode(t("한글 메모"))!!
         val loser = MemoText.encode(t(java.text.Normalizer.normalize("한글 메모", java.text.Normalizer.Form.NFD)))!!
         assertEquals(winner.toList(), SyncMerge.joined(winner, loser)?.toList())
+    }
+
+    // The store
+
+    private val cal = PeriodTest.calendar()
+
+    @Test fun saveMakesUpdatesAndDeletesTheNote() {
+        val store = MemoryDiaryStore()
+        val day = Period(PeriodTest.date(2026, 10, 26), PeriodScope.DAY, cal)
+        val first = Instant.ofEpochSecond(1_000)
+
+        assertEquals(false, Memos.save(t(""), day, store))
+        assertTrue(store.notes().isEmpty())
+
+        assertTrue(Memos.save(t("워크숍 준비"), day, store, first))
+        assertEquals("워크숍 준비", Memos.text(day, store).string)
+
+        // Saving the same text keeps the old time.
+        Memos.save(t("워크숍 준비"), day, store, first.plusSeconds(60))
+        assertEquals(first, Memos.note(day, store)?.updatedAt)
+
+        Memos.save(t("워크숍 준비 끝"), day, store, first.plusSeconds(120))
+        assertEquals(first.plusSeconds(120), Memos.note(day, store)?.updatedAt)
+
+        assertEquals(false, Memos.save(t("  \n"), day, store))
+        assertTrue(store.notes().isEmpty())
+    }
+
+    @Test fun aPeriodsMemosStaySeparate() {
+        val store = MemoryDiaryStore()
+        val day = Period(PeriodTest.date(2026, 10, 26), PeriodScope.DAY, cal)
+        for ((offset, body) in listOf("옛 메모", "새 메모").withIndex()) {
+            store.put(DiaryNote.of(day).copy(body = MemoText.encode(t(body)), updatedAt = Instant.ofEpochSecond(offset * 100L)))
+        }
+
+        // Both stay; the first made is the period's first memo.
+        Memos.save(t("새 메모 고침"), day, store)
+        assertEquals(2, Memos.notes(day, store).size)
+    }
+
+    @Test fun dayWeekAndMonthMemosAreKeptApart() {
+        val store = MemoryDiaryStore()
+        val date = PeriodTest.date(2026, 10, 26)
+        val day = Period(date, PeriodScope.DAY, cal)
+        val week = Period(date, PeriodScope.WEEK, cal)
+        val month = Period(date, PeriodScope.MONTH, cal)
+        Memos.save(t("하루"), day, store)
+        Memos.save(t("한 주"), week, store)
+        Memos.save(t("한 달"), month, store)
+
+        assertEquals(setOf("2026-10-26", "2026-W44", "2026-10"), Memos.keys(store))
+        assertEquals("한 주", Memos.text(week, store).string)
+        assertEquals("한 달", Memos.text(month, store).string)
+        assertEquals(AttributedText(), Memos.text(day.advanced(1), store))
+
+        Memos.save(AttributedText(), week, store)
+        assertEquals(setOf("2026-10-26", "2026-10"), Memos.keys(store))
     }
 }
