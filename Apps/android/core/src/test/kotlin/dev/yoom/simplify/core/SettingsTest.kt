@@ -2,6 +2,7 @@ package dev.yoom.simplify.core
 
 import dev.yoom.simplify.core.calendar.CalendarColor
 import dev.yoom.simplify.core.calendar.CalendarLook
+import dev.yoom.simplify.core.calendar.CalendarProviderKind
 import dev.yoom.simplify.core.calendar.CalendarStyle
 import dev.yoom.simplify.core.calendar.CalendarStyles
 import dev.yoom.simplify.core.calendar.NewEventCalendar
@@ -20,9 +21,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Port of SettingsTests.swift. Skipped (the calendar cache and widget store in SwiftData):
- * syncMovesOnlyTheProviderColour, widgetsDrawThePickedStyle; patternsAreOffUntilTurnedOnAndReachTheWidgets
- * keeps its SharedSettings half.
+ * Port of SettingsTests.swift. Skipped (the widget store in SwiftData): widgetsDrawThePickedStyle;
+ * patternsAreOffUntilTurnedOnAndReachTheWidgets keeps its SharedSettings half.
  */
 class SettingsTest {
     private val sunday = PeriodTest.calendar()
@@ -47,6 +47,28 @@ class SettingsTest {
         for (bad in listOf("#12345", "#1234567", "+12345", "#gg0000")) {
             assertEquals(CalendarLook(Palette.TEAL), CalendarStyle(palette = Palette.TEAL, hex = bad).look(Palette.BLUE), bad)
         }
+    }
+
+    @Test fun syncMovesOnlyTheProviderColour() {
+        val google = FakeGoogle(SyncTest.twoCalendars)
+        google.events["me@example.com"] = mutableMapOf("" to (200 to """{"items":[],"nextSyncToken":"s1"}"""), "s1" to (200 to """{"items":[],"nextSyncToken":"s1"}"""))
+        google.events["ko.south_korea#holiday@group.v.calendar.google.com"] =
+            mutableMapOf("" to (200 to """{"items":[],"nextSyncToken":"h1"}"""), "h1" to (200 to """{"items":[],"nextSyncToken":"h1"}"""))
+        val tests = SyncTest()
+        val (store, engine, api) = tests.setup(google)
+        engine.upsertAccount(tests.account, CalendarProviderKind.GOOGLE, "me@example.com")
+        runSuspend { engine.sync(tests.account, api, tests.cal) }
+        val work = tests.account + "|me@example.com"
+        fun auto() = store.source(work)!!.palette
+        val picked = CalendarStyle(palette = Palette.GREEN, shape = MarkShape.TRIANGLE)
+        assertEquals(CalendarLook(CalendarColor.Of(Palette.GREEN), MarkShape.TRIANGLE), picked.look(auto()))
+
+        // Google changes the calendar's colour: the automatic look follows, the picked one stays.
+        google.calendars = SyncTest.twoCalendars.replace("#4986e7", "#fad165")
+        runSuspend { engine.sync(tests.account, api, tests.cal) }
+        assertEquals(Palette.YELLOW, auto())
+        assertEquals(CalendarLook(Palette.YELLOW), CalendarStyle().look(auto()))
+        assertEquals(CalendarLook(CalendarColor.Of(Palette.GREEN), MarkShape.TRIANGLE), picked.look(auto()))
     }
 
     @Test fun stylesLiveInTheSharedDefaultsUntilTheAccountGoes() {
