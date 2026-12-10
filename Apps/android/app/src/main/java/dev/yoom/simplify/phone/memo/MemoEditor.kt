@@ -201,7 +201,6 @@ class MemoEditText(context: Context, private val memos: PhoneMemos) : EditText(c
         if (!ready) return
         val width = (if (width > 0) width else resources.displayMetrics.widthPixels) - totalPaddingLeft - totalPaddingRight
         val caret = if (!reading && hasFocus() && selectionStart == selectionEnd) selectionStart else null
-        display.reader = reading
         display.restyle(editable, MemoDisplay.State(width.toFloat(), caret, painted.first, painted.second) { memos.status(it) to memos.state(it) })
         invalidate()
     }
