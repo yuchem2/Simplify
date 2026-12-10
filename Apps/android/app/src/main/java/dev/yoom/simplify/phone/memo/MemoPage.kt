@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -426,13 +427,13 @@ private fun TabRow(memos: PhoneMemos, period: Period, onRename: (PhoneMemos.Tab)
                 var menu by remember { mutableStateOf(false) }
                 Box {
                     Column(
-                        Modifier.combinedClickable(remember { MutableInteractionSource() }, null, role = Role.Tab,
+                        Modifier.width(IntrinsicSize.Max).combinedClickable(remember { MutableInteractionSource() }, null, role = Role.Tab,
                             onLongClick = { if (tab.id != null) menu = true }) { memos.choose(tab.id) }
                             .semantics { selected = isOn },
                     ) {
                         Text(tab.name, Modifier.padding(start = Metrics.spaceL, end = Metrics.spaceL, top = Metrics.spaceS, bottom = 7.dp),
                             style = system(13f, if (isOn) FontWeight.W600 else FontWeight.W400), color = if (isOn) c.ink else c.inkSoft)
-                        Box(Modifier.matchParentWidth().height(3.dp).background(if (isOn) c.ink else androidx.compose.ui.graphics.Color.Transparent))
+                        Box(Modifier.fillMaxWidth().height(3.dp).background(if (isOn) c.ink else androidx.compose.ui.graphics.Color.Transparent))
                     }
                     val id = tab.id
                     if (id != null) {
@@ -454,8 +455,6 @@ private fun TabRow(memos: PhoneMemos, period: Period, onRename: (PhoneMemos.Tab)
         }
     }
 }
-
-private fun Modifier.matchParentWidth() = this.then(Modifier.fillMaxWidth())
 
 @Composable
 private fun SheetRow(title: String, danger: Boolean = false, detail: String? = null, action: () -> Unit) {

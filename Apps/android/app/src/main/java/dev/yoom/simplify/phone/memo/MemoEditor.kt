@@ -211,6 +211,8 @@ class MemoEditText(context: Context, private val memos: PhoneMemos) : EditText(c
         if (reading) {
             commitComposing()
             clearFocus()
+            // The spell checker's marks belong to writing; reading shows the memo as drawn.
+            text?.let { e -> e.getSpans(0, e.length, android.text.style.SuggestionSpan::class.java).forEach(e::removeSpan) }
             (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(windowToken, 0)
         } else {
             requestFocus()

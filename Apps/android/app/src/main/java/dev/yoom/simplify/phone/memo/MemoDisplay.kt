@@ -14,6 +14,7 @@ import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.ReplacementSpan
+import android.text.style.UpdateLayout
 import android.util.TypedValue
 import androidx.compose.ui.graphics.toArgb
 import dev.yoom.simplify.R
@@ -38,8 +39,11 @@ import java.util.UUID
 import kotlin.math.ceil
 import kotlin.math.max
 
-/** A span the display lays over the memo's letters; taken off and laid again on every [MemoDisplay.restyle]. */
-interface DisplaySpan
+/**
+ * A span the display lays over the memo's letters; taken off and laid again on every [MemoDisplay.restyle].
+ * [UpdateLayout], so the editor's layout flows again when one comes or goes (it only does for those).
+ */
+interface DisplaySpan : UpdateLayout
 
 /**
  * How a memo's formatting looks in the editor (Swift's `MemoDisplay` and the editor's paragraph
