@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -97,7 +99,7 @@ internal fun EventEditorView(app: PhoneApp, wide: WideModel, content: EventPopov
             DrawnField(f.title, { editor.fields = editor.fields.copy(title = it) }, "제목", TextStyleToken.subheading.style, !locked, underline = true)
             EditorRow("종일") {
                 Row(Modifier.plainClick(!locked, role = Role.Checkbox) { editor.setAllDay(!f.isAllDay) }
-                    .semantics(mergeDescendants = true) { contentDescription = "종일"; selected = f.isAllDay }) { CheckBox(f.isAllDay) }
+                    .semantics(mergeDescendants = true) { contentDescription = "종일"; toggleableState = ToggleableState(f.isAllDay) }) { CheckBox(f.isAllDay) }
             }
             EditorRow("시작") {
                 DayField(f.start, calendar, wide, app, !locked) { editor.setStartDay(it) }
@@ -331,8 +333,8 @@ internal fun EventQuestionView(app: PhoneApp, wide: WideModel, state: EventPopov
 
     val name = "“${occurrence?.title ?: content?.editor?.fields?.title ?: ""}”"
     val title = when (question) {
-        Question.DISCARD -> "변경 사항을 버릴까요?"
-        Question.DELETE -> if (isRepeating) "반복 일정을 지울까요?" else "이 일정을 지울까요?"
+        Question.DISCARD -> "고친 내용을 버릴까요?"
+        Question.DELETE -> if (isRepeating) "반복 일정을 지울까요?" else "일정을 지울까요?"
         Question.SAVE_SCOPE -> "반복 일정을 바꿀까요?"
     }
     val message = when {
@@ -385,7 +387,8 @@ internal fun EventQuestionView(app: PhoneApp, wide: WideModel, state: EventPopov
                 // Dropped edits cannot come back, so this is red like delete.
                 Question.DISCARD -> DrawnButton("버리기", { wide.popover = null }, kind = ButtonKind.Danger)
                 Question.DELETE -> DrawnButton(if (isDeleting) "지우는 중…" else "삭제", ::delete, kind = ButtonKind.Danger, enabled = !isDeleting)
-                Question.SAVE_SCOPE -> DrawnButton("저장", { content?.let { wide.saveEvent(it, chosen, calendars) } }, kind = ButtonKind.Primary)
+                Question.SAVE_SCOPE -> DrawnButton("저장", { content?.let { wide.saveEvent(it, chosen, calendars) } }, kind = ButtonKind.Primary,
+                    enabled = content?.phase != Phase.Saving)
             }
         }
     }

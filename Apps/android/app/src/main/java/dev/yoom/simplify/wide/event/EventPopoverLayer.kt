@@ -279,6 +279,7 @@ internal fun WideModel.ask(question: EventPopoverState.Question?) {
  */
 internal fun WideModel.saveEvent(content: EventPopoverState.Content.Editor, scope: CalendarController.WriteScope, calendars: CalendarController,
                                  failureAnchor: String? = null) {
+    if (content.phase == EventPopoverState.Phase.Saving) return
     if (popover?.content === content) ask(null)
     content.phase = EventPopoverState.Phase.Saving
     calendars.work.launch {
