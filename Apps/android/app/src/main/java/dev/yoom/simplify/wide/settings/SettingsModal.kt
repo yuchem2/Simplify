@@ -46,6 +46,8 @@ import dev.yoom.simplify.phone.settings.NewEventCalendarMenu
 import dev.yoom.simplify.phone.settings.SyncRows
 import dev.yoom.simplify.ui.CheckBox
 import dev.yoom.simplify.ui.DrawnButton
+import dev.yoom.simplify.ui.system
+import dev.yoom.simplify.ui.ButtonKind
 import dev.yoom.simplify.ui.Ink
 import dev.yoom.simplify.ui.LocalShowsPatterns
 import dev.yoom.simplify.ui.Mark
@@ -85,7 +87,8 @@ fun SettingsModal(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier)
             Row(Modifier.padding(start = Metrics.spaceXxl, end = Metrics.spaceL, top = Metrics.spaceL, bottom = Metrics.spaceL),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("설정", Modifier.weight(1f).semantics { heading() }, style = TextStyleToken.subheading.style)
-                DrawnButton("✕", ::close, Modifier.semantics { contentDescription = "설정 닫기" }, enabled = !signingIn)
+                DrawnButton("✕", ::close, Modifier.semantics { contentDescription = "설정 닫기" }, kind = ButtonKind.Icon, enabled = !signingIn,
+                    glyph = system(12f, FontWeight.W600))
             }
             Box(Modifier.fillMaxWidth().height(Metrics.line).background(Ink.colors.shade))
             Row(Modifier.weight(1f)) {

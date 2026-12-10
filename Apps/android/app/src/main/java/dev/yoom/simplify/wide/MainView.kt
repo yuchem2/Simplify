@@ -58,6 +58,8 @@ import dev.yoom.simplify.core.calendar.UnsentWrites
 import dev.yoom.simplify.core.calendar.isFailed
 import dev.yoom.simplify.core.design.PanelLayout
 import dev.yoom.simplify.phone.PhoneApp
+import dev.yoom.simplify.phone.calendar.FactIcon
+import dev.yoom.simplify.phone.calendar.FactGlyph
 import dev.yoom.simplify.phone.calendar.CalendarController
 import dev.yoom.simplify.phone.calendar.WriteFailureToast
 import dev.yoom.simplify.ui.AnchoredPop
@@ -68,6 +70,7 @@ import dev.yoom.simplify.ui.Metrics
 import dev.yoom.simplify.ui.SegmentedTabs
 import dev.yoom.simplify.ui.SimplifyTheme
 import dev.yoom.simplify.ui.TextStyleToken
+import dev.yoom.simplify.ui.chevron
 import dev.yoom.simplify.ui.plainClick
 import dev.yoom.simplify.ui.style
 import dev.yoom.simplify.wide.calendar.MonthSheet
@@ -238,12 +241,15 @@ private fun CalendarHeader(wide: WideModel) {
             TitleLine(title, range)
         }
         Row {
-            DrawnButton("‹", { wide.turnPage(-1) }, Modifier.semantics { contentDescription = "이전 ${view.unit}" })
+            DrawnButton("‹", { wide.turnPage(-1) }, Modifier.semantics { contentDescription = "이전 ${view.unit}" }, glyph = NAV_GLYPH)
             DrawnButton("오늘", { wide.goToToday() }, Modifier.offset(x = -Metrics.line))
-            DrawnButton("›", { wide.turnPage(1) }, Modifier.offset(x = -Metrics.line * 2).semantics { contentDescription = "다음 ${view.unit}" })
+            DrawnButton("›", { wide.turnPage(1) }, Modifier.offset(x = -Metrics.line * 2).semantics { contentDescription = "다음 ${view.unit}" }, glyph = NAV_GLYPH)
         }
     }
 }
+
+/** ‹ › as large as SF's `chevron.left` at 11 pt semibold. */
+internal val NAV_GLYPH = chevron(11f).copy(fontWeight = FontWeight.W600)
 
 @Composable
 private fun TitleLine(title: String, range: String?, modifier: Modifier = Modifier) {
@@ -322,8 +328,12 @@ private fun SyncStatus(app: PhoneApp, enabled: Boolean, openSettings: () -> Unit
         is CalendarController.Status.Offline -> Triple("오프라인 · ${synced(status.lastSynced)}", c.inkSoft, false)
         is CalendarController.Status.Failed -> Triple("⚠ ${status.email} 동기화 실패", c.error, true)
     }
-    Text(text, Modifier.plainClick(enabled && tappable, role = if (tappable) Role.Button else null, onClick = openSettings).padding(vertical = Metrics.spaceXs),
-        style = if (calendars.status == CalendarController.Status.NoAccounts) TextStyleToken.body.style else meta, color = color, maxLines = 1)
+    Row(Modifier.plainClick(enabled && tappable, role = if (tappable) Role.Button else null, onClick = openSettings).padding(vertical = Metrics.spaceXs),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Metrics.spaceXs)) {
+        // Swift's `arrow.triangle.2.circlepath` before the up-to-date line.
+        if (calendars.status is CalendarController.Status.UpToDate) FactGlyph(FactIcon.REPEAT, color)
+        Text(text, style = if (calendars.status == CalendarController.Status.NoAccounts) TextStyleToken.body.style else meta, color = color, maxLines = 1)
+    }
 }
 
 /** 패널 숨기기 · 보통 · 넓게: bare segments, only the chosen one filled, each a window with the panel's part filled in. */

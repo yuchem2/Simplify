@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -146,15 +147,16 @@ fun CheckBox(isOn: Boolean, modifier: Modifier = Modifier, size: Dp = 16.dp, onI
     }
 }
 
-enum class ButtonKind { Plain, Primary, Text, DangerText, Danger }
+enum class ButtonKind { Plain, Primary, Text, DangerText, Danger, Icon }
 
 /**
  * Buttons drawn as outlined boxes. [ButtonKind.Primary] is filled with ink (one per screen), [ButtonKind.Text]
- * is an underlined word, the danger kinds do what cannot be undone: delete, drop edits, disconnect.
+ * is an underlined word, the danger kinds do what cannot be undone: delete, drop edits, disconnect. [ButtonKind.Icon]
+ * is a bare glyph (×) in a 28 dp square. [glyph] draws the label in its own style, as an SF Symbol in place of text.
  */
 @Composable
 fun DrawnButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.Plain, enabled: Boolean = true,
-                shape: Shape = RectangleShape) {
+                shape: Shape = RectangleShape, glyph: TextStyle? = null) {
     val c = Ink.colors
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -167,6 +169,10 @@ fun DrawnButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifie
             color = (if (!enabled) c.inkFaint else if (kind == ButtonKind.DangerText) c.danger else c.ink)
                 .copy(alpha = if (pressed) 0.6f else 1f),
         )
+        ButtonKind.Icon -> Box(
+            modifier.size(28.dp).background(if (enabled && pressed) c.rowActive else Color.Transparent, shape).then(click),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = glyph ?: TextStyleToken.body.style, color = if (enabled) c.ink else c.inkFaint) }
         else -> {
             val outline = if (!enabled) c.inkFaint else if (kind == ButtonKind.Danger) c.danger else c.ink
             val fill = when {
@@ -185,7 +191,7 @@ fun DrawnButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifie
                     .padding(horizontal = Metrics.spaceL),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, style = TextStyleToken.body.style.copy(fontWeight = if (kind == ButtonKind.Primary) FontWeight.W600 else FontWeight.W400), color = text)
+                Text(label, style = glyph ?: TextStyleToken.body.style.copy(fontWeight = if (kind == ButtonKind.Primary) FontWeight.W600 else FontWeight.W400), color = text)
             }
         }
     }

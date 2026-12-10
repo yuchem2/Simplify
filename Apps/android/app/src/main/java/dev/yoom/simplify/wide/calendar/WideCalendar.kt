@@ -47,6 +47,7 @@ import dev.yoom.simplify.ui.TextStyleToken
 import dev.yoom.simplify.ui.longDay
 import dev.yoom.simplify.ui.style
 import dev.yoom.simplify.ui.system
+import dev.yoom.simplify.wide.NAV_GLYPH
 import dev.yoom.simplify.wide.WideModel
 import dev.yoom.simplify.wide.panel.DayEvents
 import dev.yoom.simplify.wide.panel.WeekEvents
@@ -101,8 +102,8 @@ fun MiniMonth(app: PhoneApp, wide: WideModel) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
             Text(wide.month.title, Modifier.weight(1f).semantics { heading() }, style = TextStyleToken.subheading.style, maxLines = 1)
             Row {
-                DrawnButton("‹", { wide.turnMonth(-1) }, Modifier.semantics { contentDescription = "이전 달" })
-                DrawnButton("›", { wide.turnMonth(1) }, Modifier.offset(x = -Metrics.line).semantics { contentDescription = "다음 달" })
+                DrawnButton("‹", { wide.turnMonth(-1) }, Modifier.semantics { contentDescription = "이전 달" }, glyph = NAV_GLYPH)
+                DrawnButton("›", { wide.turnMonth(1) }, Modifier.offset(x = -Metrics.line).semantics { contentDescription = "다음 달" }, glyph = NAV_GLYPH)
             }
         }
         Column(Modifier.semantics { contentDescription = "작은 달력" }) {
