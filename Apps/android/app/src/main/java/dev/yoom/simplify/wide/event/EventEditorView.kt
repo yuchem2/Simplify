@@ -36,6 +36,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -183,17 +187,24 @@ private fun DrawnField(value: String, onChange: (String) -> Unit, prompt: String
     )
 }
 
-/** What a menu shows when closed: a drawn box with a chevron, grey while its menu is open. */
+/** What a menu shows when closed: a drawn box with a chevron, grey while its menu is open; [stretch] puts the chevron at the end of a full-width box. */
 @Composable
 private fun MenuLabel(text: String, isOpen: Boolean, enabled: Boolean, modifier: Modifier = Modifier, soft: String? = null, mark: InkMenuSwatch? = null,
+                      stretch: Boolean = false,
                       onClick: () -> Unit) {
     val c = Ink.colors
     Row(modifier.plainClick(enabled, onClick = onClick).drawnBox(isOpen), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Metrics.spaceS)) {
         mark?.let { Mark(it.color, size = 10.dp, shape = it.shape) }
-        Text(text, Modifier.weight(1f, fill = false), style = TextStyleToken.body.style, color = if (enabled) c.ink else c.inkSoft, maxLines = 1)
-        soft?.let { Text("· $it", style = TextStyleToken.body.style, color = c.inkSoft, maxLines = 1) }
-        Text("⌄", style = system(11f, FontWeight.W600), color = c.inkSoft)
+        Text(buildAnnotatedString {
+            append(text)
+            soft?.let { withStyle(SpanStyle(color = c.inkSoft)) { append(" · $it") } }
+        }, Modifier.weight(1f, fill = stretch), style = TextStyleToken.body.style, color = if (enabled) c.ink else c.inkSoft, maxLines = 1)
+        // SF `chevron.down` at 9 pt semibold, at the box's end.
+        Canvas(Modifier.size(9.dp, 6.dp)) {
+            val w = 1.5.dp.toPx()
+            drawPath(Path().apply { moveTo(w, w); lineTo(size.width / 2, size.height - w); lineTo(size.width - w, w) }, c.ink, style = Stroke(w))
+        }
     }
 }
 
@@ -282,7 +293,7 @@ private fun RowScope.CalendarMenu(app: PhoneApp, editor: EventEditor, enabled: B
     Box(Modifier.weight(1f)) {
         // A changed event stays in its calendar; moving between calendars is not offered.
         MenuLabel(source?.name ?: "캘린더", open, enabled && editor.isNew, Modifier.fillMaxWidth(), provider,
-            source?.let { InkMenuSwatch(it.look.ink, it.look.shape) }) { open = true }
+            source?.let { InkMenuSwatch(it.look.ink, it.look.shape) }, stretch = true) { open = true }
         InkMenu(open, { open = false }, {
             calendars.writableSources.flatMapIndexed { index, (account, sources) ->
                 (if (index > 0) listOf(InkMenuEntry.Divider) else emptyList()) + InkMenuEntry.Section(account.title) +
