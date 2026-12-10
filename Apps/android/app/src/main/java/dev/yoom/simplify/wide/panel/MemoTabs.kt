@@ -216,7 +216,9 @@ private fun TabLabel(
     val id = tab.id
     val renaming = id != null && memo.renaming == id
     var menuOpen by remember { mutableStateOf(false) }
-    val canDrag = id != null && ids.size > 1 && memo.renaming == null
+    // A memo that cannot be read stays where it is (Swift's `canMove`); read again only when the tabs change.
+    val canMove = remember(id, ids, memos.tabs, memos.isUnreadable) { id != null && ids.size > 1 && memos.canMove(id) }
+    val canDrag = canMove && memo.renaming == null
     val face = style.copy(fontWeight = if (isOn && !isHeader) FontWeight.W600 else style.fontWeight)
     val lineHeight = if (isHeader) (if (isOn) Metrics.lineSpine else Metrics.line) else Metrics.lineSpine
     val lineColor = when {
@@ -251,7 +253,7 @@ private fun TabLabel(
         InkMenu(menuOpen, { menuOpen = false }, {
             val entries = mutableListOf<InkMenuEntry>(InkMenuEntry.Item("이름 바꾸기") { memo.startRenaming(id) })
             if (id != null && ids.size > 1) {
-                val movable = memo.renaming == null && memos.canMove(id)
+                val movable = memo.renaming == null && canMove
                 entries += InkMenuEntry.Item("앞으로 옮기기", isEnabled = movable && index > 0) { memos.move(id, -1) }
                 entries += InkMenuEntry.Item("뒤로 옮기기", isEnabled = movable && index < ids.size - 1) { memos.move(id, 1) }
             }
