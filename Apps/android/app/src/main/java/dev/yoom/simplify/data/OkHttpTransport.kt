@@ -7,9 +7,13 @@ import okhttp3.Headers.Companion.toHeaders
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 
 /** [HTTPTransport] over OkHttp, which, unlike `HttpURLConnection`, sends CalDAV's `PROPFIND` and `REPORT`. */
-class OkHttpTransport(private val client: OkHttpClient = OkHttpClient()) : HTTPTransport {
+class OkHttpTransport(
+    // As Swift's 30-second request timeout.
+    private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build(),
+) : HTTPTransport {
     override fun send(request: HttpRequest): HttpResponse {
         val body = request.body?.toRequestBody()
             ?: if (request.method in BODY_REQUIRED) ByteArray(0).toRequestBody() else null
