@@ -14,6 +14,8 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,13 +44,19 @@ val TextStyleToken.style: TextStyle
     get() = TextStyle(
         fontFamily = if (display) GowunBatang else FontFamily.Default,
         fontSize = sizeSp, lineHeight = lineHeightSp, fontWeight = weight,
-        fontFeatureSettings = if (tabular) "tnum" else null,
+        fontFeatureSettings = if (tabular) "tnum" else null, lineBreak = Words, localeList = Korean,
     )
+
+/** Korean wraps between words, as iOS does, not between any two syllables (`어디까지 바꿀지 골라 주 / 세요`). */
+private val Words = LineBreak.Simple.copy(wordBreak = LineBreak.WordBreak.Phrase)
+
+/** Phrase breaking follows the text's language, not the phone's: the app's words are Korean. */
+private val Korean = LocaleList("ko-KR")
 
 /** The display face at any size, as Swift's `Font.display`. Numbers in it are fixed-width. */
 fun display(size: Float, bold: Boolean = true) = TextStyle(
     fontFamily = GowunBatang, fontSize = size.sp, fontWeight = if (bold) FontWeight.W700 else FontWeight.W400,
-    fontFeatureSettings = "tnum",
+    fontFeatureSettings = "tnum", lineBreak = Words, localeList = Korean,
 )
 
 /**
@@ -62,7 +70,7 @@ fun chevron(size: Float) = system(size * GLYPH_SCALE)
 
 /** The system face at a size, as Swift's `.system(size:weight:)`. */
 fun system(size: Float, weight: FontWeight = FontWeight.W400, tabular: Boolean = false) = TextStyle(
-    fontSize = size.sp, fontWeight = weight, fontFeatureSettings = if (tabular) "tnum" else null,
+    fontSize = size.sp, fontWeight = weight, fontFeatureSettings = if (tabular) "tnum" else null, lineBreak = Words, localeList = Korean,
 )
 
 /**
