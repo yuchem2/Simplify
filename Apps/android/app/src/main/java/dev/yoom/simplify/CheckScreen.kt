@@ -50,10 +50,12 @@ import dev.yoom.simplify.core.google.HttpRequest
 import dev.yoom.simplify.core.period.Period
 import dev.yoom.simplify.core.period.PeriodScope
 import dev.yoom.simplify.core.period.SimplifyCalendar
+import dev.yoom.simplify.core.store.AttachmentStore
 import dev.yoom.simplify.core.store.AttributedText
 import dev.yoom.simplify.core.store.MemoText
 import dev.yoom.simplify.core.store.Memos
 import dev.yoom.simplify.core.store.Todos
+import dev.yoom.simplify.core.sync.AttachmentSync
 import dev.yoom.simplify.core.sync.DiarySync
 import dev.yoom.simplify.core.sync.DriveSyncStore
 import dev.yoom.simplify.data.GoogleScopes
@@ -122,17 +124,41 @@ private class Services(context: Context) {
         var page: String? = null
         do {
             val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1000" +
-                "&fields=nextPageToken,files(id,name,size,modifiedTime)" + (page?.let { "&pageToken=$it" } ?: "")
+                "&fields=nextPageToken,files(id,name,size,modifiedTime,md5Checksum)" + (page?.let { "&pageToken=$it" } ?: "")
             val response = http.send(HttpRequest("GET", url, mapOf("Authorization" to "Bearer $token")))
             check(response.status == 200) { "Drive ${response.status}: ${response.body.toString(Charsets.UTF_8).take(200)}" }
             val o = Json.parseToJsonElement(response.body.toString(Charsets.UTF_8)).jsonObject
             o["files"]?.jsonArray?.forEach { f ->
                 val m = f.jsonObject
-                files += "${m["name"]?.jsonPrimitive?.content} · ${m["size"]?.jsonPrimitive?.content ?: "-"}B · ${m["modifiedTime"]?.jsonPrimitive?.content} · ${m["id"]?.jsonPrimitive?.content}"
+                files += "${m["name"]?.jsonPrimitive?.content} · ${m["size"]?.jsonPrimitive?.content ?: "-"}B · md5 ${m["md5Checksum"]?.jsonPrimitive?.content?.take(8)} · ${m["modifiedTime"]?.jsonPrimitive?.content} · ${m["id"]?.jsonPrimitive?.content}"
             }
             page = o["nextPageToken"]?.jsonPrimitive?.content
         } while (page != null)
         return files
+    }
+
+    /** What the sync files in the Drive app folder hold, read only: memo texts, ToDo titles, settings. */
+    fun driveContents(): String {
+        val token = driveSession().accessToken(false)
+        return driveFiles().filter { it.substringBefore(" · ").endsWith(".json") }.joinToString("\n\n") { line ->
+            val name = line.substringBefore(" · ")
+            val r = http.send(HttpRequest("GET", "https://www.googleapis.com/drive/v3/files/${line.substringAfterLast(" · ")}?alt=media",
+                mapOf("Authorization" to "Bearer $token")))
+            val data = Json.parseToJsonElement(r.body.toString(Charsets.UTF_8)).jsonObject["data"]?.jsonObject
+            val body = when {
+                name.endsWith("notes.json") -> data?.get("notes")?.jsonArray.orEmpty().joinToString("\n") { n ->
+                    val o = n.jsonObject
+                    val text = o["body"]?.jsonPrimitive?.content?.let { MemoText.decode(java.util.Base64.getDecoder().decode(it)).string } ?: ""
+                    "메모 ${o["periodKey"]?.jsonPrimitive?.content} 「${o["title"]?.jsonPrimitive?.content}」 ${text.replace("\n", " ⏎ ").take(120)}"
+                }
+                name.endsWith("todos.json") -> data?.get("todos")?.jsonArray.orEmpty().joinToString("\n") { t ->
+                    val o = t.jsonObject
+                    "할 일 ${o["periodKey"]?.jsonPrimitive?.content} ${o["title"]?.jsonPrimitive?.content}"
+                }
+                else -> data.toString().take(300)
+            }
+            "[$name]\n$body"
+        }
     }
 
     /** Deletes every file in the Drive app folder: only for the end of the checks, when it held nothing before them. */
@@ -177,6 +203,7 @@ fun CheckScreen() {
                 "실패: ${e.message ?: e::class.simpleName}"
             }
             log.add(0, "$label → $text")
+            android.util.Log.i("A2Check", "$label → $text")
             refresh()
         }
     }
@@ -219,6 +246,16 @@ fun CheckScreen() {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ connect("drive", GoogleScopes.DRIVE) }) { Text("Drive 연결") }
             Button({ run("Drive 앱 공간 목록") { services.driveFiles().let { "${it.size}개\n" + it.joinToString("\n") } } }) { Text("Drive 목록") }
+            Button({
+                run("첨부 동기화") {
+                    val store = AttachmentStore(java.io.File(services.app.filesDir, "Attachments"))
+                    val referenced = Memos.attachmentsInUse(services.diary) ?: error("읽지 못한 메모가 있어요")
+                    val report = AttachmentSync.pass(store, services.diarySync().store, referenced)
+                    "기다림 ${report.waiting} · 바뀜 ${report.changed} · 기기 안 " +
+                        (store.root.walkTopDown().filter { it.isFile }.joinToString { "${it.name} ${it.length()}B" }.ifEmpty { "없음" })
+                }
+            }) { Text("첨부 동기화") }
+            Button({ run("Drive 내용") { services.driveContents() } }) { Text("Drive 내용 보기") }
             Button({ run("동기화") { services.diarySync().sync(force = true).toString() } }) { Text("지금 동기화") }
             Button({
                 run("테스트 메모·할 일") {
