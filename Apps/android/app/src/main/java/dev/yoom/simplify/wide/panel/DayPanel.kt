@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -93,6 +94,16 @@ import kotlin.math.max
 private val MEMO_MIN_HEIGHT = 170.dp
 
 /**
+ * Below this the panel is short: with three events and three ToDos, what sits above the memo with the day strip
+ * (about 550 dp) leaves it less than [MEMO_MIN_HEIGHT] + the foot's padding. iPads on their side (about 760 dp)
+ * and tablets upright stay above it and keep the Mac's layout.
+ */
+private val SHORT_PANEL = 740.dp
+
+/** A short panel drops the day strip and its memo is at least this share of the panel (the whole panel scrolls). */
+private const val SHORT_MEMO_SHARE = 0.4f
+
+/**
  * The day panel past the spine (Swift's `DayPanel`, as the iPad shows it): 오늘·이번 주·이번 달 over the period's
  * name, the day strip, then its events, ToDos ([TodoList]) and memos ([MemoSection], the phone's `MemoBox` under
  * the Mac's tabs). A wide panel leaves the events to the small month. [modifier] carries its width.
@@ -124,79 +135,84 @@ fun DayPanel(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier) {
     val content = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val density = LocalDensity.current
 
-    Column(modifier.fillMaxHeight().background(c.paper)) {
-        Column(
-            Modifier.padding(start = Metrics.spaceXxl, end = Metrics.spaceXxl, top = Metrics.spaceXxl, bottom = Metrics.spaceM),
-            verticalArrangement = Arrangement.spacedBy(Metrics.spaceL),
-        ) {
-            SegmentedTabs(
-                PeriodScope.entries.map { it to DayPanelText.scopeName(it, wide.selectedDay, wide.today, wide.calendar) },
-                wide.panelScope, { wide.panelScope = it }, fillsWidth = true,
-                marked = PeriodScope.entries.filter { Period(wide.selectedDay, it, wide.calendar).key in facts.memoKeys }.toSet(),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(period.title, Modifier.weight(1f).semantics { heading() }, style = TextStyleToken.heading.style, maxLines = 1)
-                when {
-                    period.scope == PeriodScope.WEEK -> Text(period.rangeText, style = TextStyleToken.meta.style, color = c.inkSoft)
-                    period.scope == PeriodScope.MONTH -> Text(monthMeta(app.calendars, period, facts.tally), style = TextStyleToken.meta.style, color = c.inkSoft)
-                    period.contains(wide.today) -> Tag("오늘")
-                }
-            }
-            if (period.scope == PeriodScope.DAY) PanelDayStrip(app.calendars, period.start, period.contains(wide.today), wide.calendar)
-        }
-
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            // The memo runs to the panel's foot, and is never shorter than it used to be.
-            val memoHeight = max(MEMO_MIN_HEIGHT.value, (maxHeight - memoTop - Metrics.spaceXxl).value).dp
+    BoxWithConstraints(modifier.fillMaxHeight().background(c.paper)) {
+        // A short panel (the Fold open on its side) gives the memo the room the day strip would take.
+        val isShort = maxHeight < SHORT_PANEL
+        val memoMin = if (isShort) max(MEMO_MIN_HEIGHT.value, maxHeight.value * SHORT_MEMO_SHARE).dp else MEMO_MIN_HEIGHT
+        Column(Modifier.fillMaxSize()) {
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(start = Metrics.spaceXxl, end = Metrics.spaceXxl, bottom = Metrics.spaceXxl)
-                    .onGloballyPositioned { content[0] = it },
-                verticalArrangement = Arrangement.spacedBy(Metrics.spaceXxl),
+                Modifier.padding(start = Metrics.spaceXxl, end = Metrics.spaceXxl, top = Metrics.spaceXxl, bottom = Metrics.spaceM),
+                verticalArrangement = Arrangement.spacedBy(Metrics.spaceL),
             ) {
-                for (section in sections(period.scope, isWide = wide.isPanelWide && !wide.isPanelHidden)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
-                        when (section.kind) {
-                            Kind.EVENTS -> {
-                                val writable = app.calendars.writableSources.isNotEmpty()
-                                SectionRule(section.title) {
-                                    section.action?.let { DrawnButton(it, { wide.newEvent(period.start, app.calendars) }, kind = ButtonKind.Text, enabled = writable) }
-                                }
-                                if (period.scope == PeriodScope.WEEK) WeekEvents(app, wide, period)
-                                else DayEvents(app, wide, period.start, section.empty)
-                            }
-                            Kind.TODOS -> {
-                                SectionRule(section.title, detail = if (wide.isTodoFolded) DayPanelText.todoSummary(facts.todos) else null) {
-                                    Box {
-                                        DrawnButton("가져오기", {
-                                            // Lines typed a moment ago are in the store before the list is read.
-                                            memos.flush()
-                                            pop = PanelPop.Importer(period)
-                                        }, kind = ButtonKind.Text)
-                                        ImportPop(pop as? PanelPop.Importer, app, wide) { pop = null }
+                SegmentedTabs(
+                    PeriodScope.entries.map { it to DayPanelText.scopeName(it, wide.selectedDay, wide.today, wide.calendar) },
+                    wide.panelScope, { wide.panelScope = it }, fillsWidth = true,
+                    marked = PeriodScope.entries.filter { Period(wide.selectedDay, it, wide.calendar).key in facts.memoKeys }.toSet(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(period.title, Modifier.weight(1f).semantics { heading() }, style = TextStyleToken.heading.style, maxLines = 1)
+                    when {
+                        period.scope == PeriodScope.WEEK -> Text(period.rangeText, style = TextStyleToken.meta.style, color = c.inkSoft)
+                        period.scope == PeriodScope.MONTH -> Text(monthMeta(app.calendars, period, facts.tally), style = TextStyleToken.meta.style, color = c.inkSoft)
+                        period.contains(wide.today) -> Tag("오늘")
+                    }
+                }
+                if (period.scope == PeriodScope.DAY && !isShort) PanelDayStrip(app.calendars, period.start, period.contains(wide.today), wide.calendar)
+            }
+
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                // The memo runs to the panel's foot, and is never shorter than it used to be.
+                val memoHeight = max(memoMin.value, (maxHeight - memoTop - Metrics.spaceXxl).value).dp
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(start = Metrics.spaceXxl, end = Metrics.spaceXxl, bottom = Metrics.spaceXxl)
+                        .onGloballyPositioned { content[0] = it },
+                    verticalArrangement = Arrangement.spacedBy(Metrics.spaceXxl),
+                ) {
+                    for (section in sections(period.scope, isWide = wide.isPanelWide && !wide.isPanelHidden)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
+                            when (section.kind) {
+                                Kind.EVENTS -> {
+                                    val writable = app.calendars.writableSources.isNotEmpty()
+                                    SectionRule(section.title) {
+                                        section.action?.let { DrawnButton(it, { wide.newEvent(period.start, app.calendars) }, kind = ButtonKind.Text, enabled = writable) }
                                     }
-                                    FoldButton(wide.isTodoFolded) { wide.isTodoFolded = !wide.isTodoFolded }
+                                    if (period.scope == PeriodScope.WEEK) WeekEvents(app, wide, period)
+                                    else DayEvents(app, wide, period.start, section.empty)
                                 }
-                                if (!wide.isTodoFolded) TodoList(app, wide, period, facts, pop, { pop = it }) { notePeriod, note ->
-                                    // Opens the memo a ToDo was made from: its period, and that memo among the period's.
-                                    memos.open(notePeriod, note)
-                                    wide.select(notePeriod.start)
-                                    wide.panelScope = notePeriod.scope
+                                Kind.TODOS -> {
+                                    SectionRule(section.title, detail = if (wide.isTodoFolded) DayPanelText.todoSummary(facts.todos) else null) {
+                                        Box {
+                                            DrawnButton("가져오기", {
+                                                // Lines typed a moment ago are in the store before the list is read.
+                                                memos.flush()
+                                                pop = PanelPop.Importer(period)
+                                            }, kind = ButtonKind.Text)
+                                            ImportPop(pop as? PanelPop.Importer, app, wide) { pop = null }
+                                        }
+                                        FoldButton(wide.isTodoFolded) { wide.isTodoFolded = !wide.isTodoFolded }
+                                    }
+                                    if (!wide.isTodoFolded) TodoList(app, wide, period, facts, pop, { pop = it }) { notePeriod, note ->
+                                        // Opens the memo a ToDo was made from: its period, and that memo among the period's.
+                                        memos.open(notePeriod, note)
+                                        wide.select(notePeriod.start)
+                                        wide.panelScope = notePeriod.scope
+                                    }
                                 }
-                            }
-                            Kind.MEMO -> {
-                                SectionRule(section.title, lineWidth = if (writing || finding) Metrics.lineSpine else Metrics.line) {
-                                    if (writing || finding) DrawnButton("완료", { finding = false; writing = false }, kind = ButtonKind.Text)
-                                    MemoLayoutSwitch(wide.memoLayout) { finding = false; writing = false; memo.leave(); wide.memoLayout = it }
-                                    if (wide.memoLayout == WideModel.MemoLayout.ALL) MemoAddButton { memo.newMemo() }
+                                Kind.MEMO -> {
+                                    SectionRule(section.title, lineWidth = if (writing || finding) Metrics.lineSpine else Metrics.line) {
+                                        if (writing || finding) DrawnButton("완료", { finding = false; writing = false }, kind = ButtonKind.Text)
+                                        MemoLayoutSwitch(wide.memoLayout) { finding = false; writing = false; memo.leave(); wide.memoLayout = it }
+                                        if (wide.memoLayout == WideModel.MemoLayout.ALL) MemoAddButton { memo.newMemo() }
+                                    }
+                                    MemoSection(
+                                        app, wide, period, memo, writing, { writing = it }, finding, { finding = it }, memoHeight,
+                                        Modifier.onGloballyPositioned { at ->
+                                            val box = content[0] ?: return@onGloballyPositioned
+                                            if (box.isAttached && at.isAttached) memoTop = with(density) { box.localPositionOf(at, Offset.Zero).y.toDp() }
+                                        },
+                                    )
                                 }
-                                MemoSection(
-                                    app, wide, period, memo, writing, { writing = it }, finding, { finding = it }, memoHeight,
-                                    Modifier.onGloballyPositioned { at ->
-                                        val box = content[0] ?: return@onGloballyPositioned
-                                        if (box.isAttached && at.isAttached) memoTop = with(density) { box.localPositionOf(at, Offset.Zero).y.toDp() }
-                                    },
-                                )
                             }
                         }
                     }
