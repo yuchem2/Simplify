@@ -244,7 +244,7 @@ private fun TabLabel(
                         tapsAtOnce = true,
                     ),
                 )
-                .semantics { selected = isOn; role = Role.Tab }
+                .semantics(mergeDescendants = true) { selected = isOn; role = Role.Tab }
                 // Room under the letters for the line, so letters that reach lower never touch it.
                 .padding(bottom = Metrics.spaceXs + if (isHeader) 0.dp else Metrics.lineSpine),
         ) {

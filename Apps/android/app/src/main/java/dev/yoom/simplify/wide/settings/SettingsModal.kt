@@ -33,6 +33,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.yoom.simplify.core.design.Palette
@@ -205,7 +207,7 @@ private fun Labelled(title: String, note: String?, modifier: Modifier = Modifier
 /** A drawn checkbox before its name, as the Mac's `DrawnCheckboxStyle`. */
 @Composable
 private fun Check(title: String, note: String?, isOn: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
-    Row(modifier.plainClick(role = Role.Checkbox) { onChange(!isOn) }.semantics(mergeDescendants = true) { selected = isOn },
+    Row(modifier.plainClick(role = Role.Checkbox) { onChange(!isOn) }.semantics(mergeDescendants = true) { toggleableState = ToggleableState(isOn) },
         horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
         CheckBox(isOn, Modifier.padding(top = Metrics.spaceXxs))
         Labelled(title, note)
