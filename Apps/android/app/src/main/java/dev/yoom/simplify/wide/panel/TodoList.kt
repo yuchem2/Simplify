@@ -132,6 +132,9 @@ internal fun TodoList(
         wide.todoKeys = keys
         onDispose { if (wide.todoKeys === keys) wide.todoKeys = null }
     }
+    // A pick elsewhere (an event, another day) lets the row go, as a click outside the Mac's list does.
+    LaunchedEffect(wide.selectedEventID) { if (wide.selectedEventID != null) picked = null }
+    LaunchedEffect(wide.selectedDay) { picked = null }
     LaunchedEffect(period) { scroll.scrollTo(0) }
     // The row just added comes in last, scrolled into view.
     LaunchedEffect(rows.size) { if (revealsEnd) { scroll.animateScrollTo(scroll.maxValue); revealsEnd = false } }
@@ -158,7 +161,7 @@ internal fun TodoList(
                             toggle = { book.setDone(entry.todoID, !entry.isDone) }, show = show,
                             modifier = Modifier.pressGestures(
                                 entry.id, tapLabel = "고르기", holdLabel = "메뉴",
-                                onTap = { focus.clearFocus(); picked = entry.id },
+                                onTap = { focus.clearFocus(); wide.selectedEventID = null; picked = entry.id },
                                 onDoubleTap = { startEditing(entry) },
                                 onHold = { menuRow = entry.id },
                                 onDrag = reorder.callbacks(entry.id, ids) { book.move(entry, it, period) },
