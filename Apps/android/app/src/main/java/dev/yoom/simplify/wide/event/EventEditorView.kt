@@ -191,7 +191,7 @@ private fun DrawnField(value: String, onChange: (String) -> Unit, prompt: String
 
 /** What a menu shows when closed: a drawn box with a chevron, grey while its menu is open; [stretch] puts the chevron at the end of a full-width box. */
 @Composable
-private fun MenuLabel(text: String, isOpen: Boolean, enabled: Boolean, modifier: Modifier = Modifier, soft: String? = null, mark: InkMenuSwatch? = null,
+internal fun MenuLabel(text: String, isOpen: Boolean, enabled: Boolean, modifier: Modifier = Modifier, soft: String? = null, mark: InkMenuSwatch? = null,
                       stretch: Boolean = false,
                       onClick: () -> Unit) {
     val c = Ink.colors

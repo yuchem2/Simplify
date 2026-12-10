@@ -64,7 +64,7 @@ object PhoneSample {
         wide.select(day)
         wide.memoLayout = if (shot == "wide-all") WideModel.MemoLayout.ALL else WideModel.MemoLayout.ONE
         // Settings needs no events: open it now, so its shots never wait on the month being read.
-        if (shot == "wide-settings" || shot == "wide-general") {
+        if (shot == "wide-settings" || shot == "wide-general" || shot == "wide-calendars") {
             wide.isSettingsOpen = true
             return
         }

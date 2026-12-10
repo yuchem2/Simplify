@@ -375,13 +375,14 @@ private fun AccountSheet(app: PhoneApp, account: CalendarController.Account, onD
  * patterns on, as the Mac's `StylePop`. Kept as a synced setting ([dev.yoom.simplify.core.calendar.CalendarStyles]).
  */
 @Composable
-private fun StylePicker(app: PhoneApp, sourceID: String, provider: CalendarProviderKind) {
+internal fun StylePicker(app: PhoneApp, sourceID: String, provider: CalendarProviderKind, inBox: Boolean = false) {
     val calendars = app.calendars
     val c = Ink.colors
     val source = calendars.sources[sourceID] ?: return
     var customColor by remember { mutableStateOf(false) }
     fun set(change: (CalendarStyle) -> CalendarStyle) = calendars.setStyle(source.id, change(source.style))
-    Column(Modifier.fillMaxWidth().background(c.raised).padding(horizontal = Metrics.spaceXl, vertical = Metrics.spaceM),
+    // In the wide settings box it is a pop of its own on paper, as the Mac's `StylePop`.
+    Column((if (inBox) Modifier.padding(Metrics.spaceL) else Modifier.fillMaxWidth().background(c.raised).padding(horizontal = Metrics.spaceXl, vertical = Metrics.spaceM)),
         verticalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
         Text("개인 색", style = system(12f, FontWeight.W600))
         SwatchGrid(listOf<Palette?>(null) + Palette.entries) { palette ->
@@ -400,7 +401,7 @@ private fun StylePicker(app: PhoneApp, sourceID: String, provider: CalendarProvi
                 }
             }
         }
-        Text(if (LocalShowsPatterns.current) "자동은 색에 맞는 모양이에요." else "보기 › 색 대신 무늬도 보기를 켜면 달력에 보여요.", style = system(12f), color = c.inkSoft)
+        Text(if (LocalShowsPatterns.current) "자동은 색에 맞는 모양이에요." else if (inBox) "일반 › 모양의 패턴 표시를 켜면 달력에 보여요." else "보기 › 색 대신 무늬도 보기를 켜면 달력에 보여요.", style = system(12f), color = c.inkSoft)
     }
     if (customColor) HexColorDialog(source.style.hex ?: "", { customColor = false }) { hex -> set { it.copy(hex = hex) } }
 }
@@ -475,7 +476,7 @@ private fun HexColorDialog(initial: String, onDismiss: () -> Unit, apply: (Strin
  * Connecting a known account again ([knownAppleID]) keeps its Apple ID and asks only for a new password.
  */
 @Composable
-private fun ICloudSheet(app: PhoneApp, knownAppleID: String?, onDismiss: () -> Unit) {
+internal fun ICloudSheet(app: PhoneApp, knownAppleID: String?, onDismiss: () -> Unit) {
     val calendars = app.calendars
     val c = Ink.colors
     val uri = LocalUriHandler.current
