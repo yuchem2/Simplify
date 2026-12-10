@@ -382,7 +382,7 @@ private fun StoredMemo(app: PhoneApp, id: UUID?, open: () -> Unit) {
  */
 @SuppressLint("ViewConstructor")
 private class MemoReaderView(context: Context, private val memos: PhoneMemos) : TextView(context) {
-    private val display = MemoDisplay(context)
+    private val display = MemoDisplay(context, reader = true)
     private var shown: AttributedText? = null
 
     init {

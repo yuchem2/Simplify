@@ -51,7 +51,11 @@ interface DisplaySpan : UpdateLayout
  * quotes, formulas, attachment cards and chip boxes drawn as the Mac draws them. Only drawing: the
  * letters stay as stored.
  */
-class MemoDisplay(private val context: Context) {
+class MemoDisplay(
+    private val context: Context,
+    /** Reading (iOS `MemoReader`): a timeline line shows only its clock, small, in a column of its own. */
+    var reader: Boolean = false,
+) {
     var colors: TokenColors = dev.yoom.simplify.ui.LightTokens
 
     private val metrics get() = context.resources.displayMetrics
@@ -221,6 +225,13 @@ class MemoDisplay(private val context: Context) {
         }
     }
 
+    /** A timeline line's clock in its own paint, [width] wide (the reader's stamp column). */
+    private class Stamp(private val clock: String, width: Float, private val clockPaint: TextPaint) : Drawn(width) {
+        override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            canvas.drawText(clock, x, y.toFloat(), clockPaint)
+        }
+    }
+
     // Laying the display over the letters
 
     /** Takes the display off [text] and lays it again from its memo spans. */
@@ -365,6 +376,19 @@ class MemoDisplay(private val context: Context) {
     private fun stamp(letters: AttributedText, line: TextRange, length: Int, hasRange: Boolean, put: (Any, Int, Int) -> Unit) {
         val string = letters.string
         val stampEnd = Letters.offset(string.substring(line.start, line.end), length) + line.start
+        if (reader) {
+            // iOS `MemoReader`: the clock alone (no 12.07), 12 sp figures in its own 44 (78 with a range) column.
+            val clock = Letters.offset(string.substring(line.start, line.end), 6) + line.start
+            val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).also { it.textSize = sp(12f); it.fontFeatureSettings = "tnum"; it.color = colors.inkSoft.toArgb() }
+            val column = stampColumn(hasRange)
+            // Two spans, split where the letters' look changes, or the clock would be drawn once per look run.
+            put(Stamp(string.substring(clock, stampEnd), column, paint), line.start, stampEnd)
+            if (stampEnd < line.end) {
+                put(Gap(0f), stampEnd, stampEnd + 1)
+                put(Margin(0, column.toInt()), line.start, line.end)
+            }
+            return
+        }
         val figures = paint(letters.attributesAt(line.start)).also { it.fontFeatureSettings = "tnum" }
         put(Figures(colors.inkSoft.toArgb()), line.start, stampEnd)
         if (stampEnd < line.end) {
@@ -376,6 +400,7 @@ class MemoDisplay(private val context: Context) {
     }
 
     private fun stampColumn(hasRange: Boolean): Float {
+        if (reader) return dp(if (hasRange) 78f else 44f)
         val figures = paint(MemoAttrs.NONE).also { it.fontFeatureSettings = "tnum" }
         return figures.measureText(if (hasRange) "00.00 00:00-00:00 " else "00.00 00:00 ")
     }
