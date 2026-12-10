@@ -9,6 +9,14 @@ import dev.yoom.simplify.core.store.MemoAttachments
 import dev.yoom.simplify.core.store.MemoAttrs
 import dev.yoom.simplify.core.store.MemoChips
 import dev.yoom.simplify.core.store.MemoText
+import dev.yoom.simplify.core.store.Memos
+import dev.yoom.simplify.core.store.MemoryDiaryStore
+import dev.yoom.simplify.core.store.SyncTombstone
+import dev.yoom.simplify.core.store.Todos
+import dev.yoom.simplify.core.store.swiftString
+import dev.yoom.simplify.core.period.Period
+import dev.yoom.simplify.core.period.PeriodScope
+import dev.yoom.simplify.core.sync.SyncRecords
 import dev.yoom.simplify.core.sync.DiarySync
 import dev.yoom.simplify.core.sync.DriveSyncStore
 import dev.yoom.simplify.core.sync.SettingValue
@@ -89,13 +97,18 @@ internal class MemorySyncStore : SyncStore {
     override suspend fun unmark(id: String) { files.remove(DriveSyncStore.markName(id)) }
 }
 
+/** One device: its diary store and defaults, and the sync engine over [store]. */
+internal class Device<S : SyncStore>(val store: S, id: String? = null) {
+    val diary = MemoryDiaryStore()
+    val defaults = MemoryDefaults().also { d -> id?.let { d[DiarySync.DEVICE_ID_KEY] = it } }
+    val sync = DiarySync(store, diary, defaults)
+}
+
 /**
- * Port of DiarySyncTests.swift: the merge rules and the store-free parts of a pass. Skipped (SwiftData
- * store, the Android store's to test): storeChangesLeaveTimesAndTombstones, aMergedSnapshotGoesIntoTheStoreAndBackOut,
- * versionTwoFileOpensAsVersionThree, aMemoWrittenAgainOutlivesItsDeletion. twoDevicesTradeThroughOneFolder and
- * aDeviceThatFellBehindDoesNotBringOldTextBack run on [Device], the documented pass over records in memory.
- * aFileOfAnotherFormatIsNeitherReadNorWrittenOver and aDeviceWithAPartOnItsWayWaits keep their store-free parts
- * (the folder's own write refusal and iCloud's `.icloud` stand-ins are FolderSyncStore's, not ported).
+ * Port of DiarySyncTests.swift; the store and engine cases run over [MemoryDiaryStore] and [MemorySyncStore].
+ * Skipped: versionTwoFileOpensAsVersionThree (SwiftData migration, Android has no older store).
+ * aFileOfAnotherFormatIsNeitherReadNorWrittenOver and aDeviceWithAPartOnItsWayWaits keep their store-free
+ * parts (the folder's own write refusal and iCloud's `.icloud` stand-ins are FolderSyncStore's, not ported).
  */
 class DiarySyncTest {
     private val t0 = swiftDate(800_000_000.0)
@@ -408,15 +421,32 @@ class DiarySyncTest {
     }
 
     @Test fun onlyTheChangedPartIsWrittenAgain() {
+        val a = Device(MemorySyncStore())
+        Memos.save(AttributedText("메모"), day(3), a.diary)
+        val item = Todos.add("할 일", day(3), store = a.diary)!!
+        blocking { a.sync.push() }
+        // Gone from the store, so a write would bring it back.
+        val own = a.sync.deviceID
+        a.store.files.remove(DriveSyncStore.ROOT + "$own/${SyncPart.NOTES.fileName}")
+        a.store.files.remove(DriveSyncStore.ROOT + "$own/${SyncPart.SETTINGS.fileName}")
+        val before = a.store.contents("$own/${SyncPart.TODOS.fileName}")
+
+        Todos.setDone(item.id, true, a.diary)
+        blocking { a.sync.push() }
+        assertTrue(a.store.contents("$own/${SyncPart.TODOS.fileName}") != before)
+        assertNull(a.store.contents("$own/${SyncPart.NOTES.fileName}"))
+        assertNull(a.store.contents("$own/${SyncPart.SETTINGS.fileName}"))
+    }
+
+    /** Kotlin only: what goes out, part by part, and each memo's text joining its history. */
+    @Test fun filesToWriteHoldOnlyTheChangedParts() {
         val item = todo(UUID.randomUUID(), "할 일", at = 1.0)
         val records = SyncSnapshot(notes = listOf(note("메모", 1.0)), todos = listOf(item))
         val first = DiarySync.filesToWrite(records, "A", emptyMap())!!
         assertEquals(SyncPart.entries.toSet(), first.parts.keys)
         assertNull(DiarySync.filesToWrite(records, "A", first.parts))
-        // A ToDo ticked: only `todos.json` goes out again.
         val ticked = records.copy(todos = listOf(item.copy(isDone = true, updatedAt = at(2.0))))
         assertEquals(setOf(SyncPart.TODOS), DiarySync.filesToWrite(ticked, "A", first.parts)!!.parts.keys)
-        // Each memo's text joins its history as it goes out.
         assertEquals(listOf(SyncMerge.digest(body("메모"))), first.history.values.single())
     }
 
@@ -428,9 +458,9 @@ class DiarySyncTest {
         val old = SyncFile(other, SyncSnapshot(todos = listOf(todo(UUID.randomUUID(), "옛 기기의 할 일", at = 1.0))))
         store.put("$other.json", old.encoded())
         store.put("$own.json", SyncFile(own, SyncSnapshot()).encoded())
-        val found = blocking { DiarySync.readOthers(store, own, null) }!!
-        assertEquals(listOf(old.data.todos), found.files.map { it.data.todos })
-        blocking { DiarySync.write(DiarySync.filesToWrite(SyncSnapshot(), own, emptyMap())!!.parts, own, store) }
+        val a = Device(store, own)
+        blocking { a.sync.sync() }
+        assertEquals(listOf("옛 기기의 할 일"), Todos.entries(day(3), a.diary).map { it.title })
         assertNull(store.contents("$own.json"))
         assertNotNull(store.contents("$other.json"))
 
@@ -483,115 +513,134 @@ class DiarySyncTest {
         assertEquals(listOf(link), merge(SyncSnapshot(links = listOf(link)), SyncSnapshot()).links)
     }
 
-    // Two devices, one store: the pass as DiarySync documents it, over records kept in memory.
+    // The store
 
-    /** One device: its records (as the store would read them, no histories), its defaults, and the pass. */
-    private class Device(val store: MemorySyncStore) {
-        val defaults = MemoryDefaults()
-        val id = DiarySync.deviceID(defaults)
-        var records = SyncSnapshot()
-        private var lastWritten = emptyMap<SyncPart, ByteArray>()
-        private var lastSeen: Map<String, Instant>? = null
+    private val cal = PeriodTest.calendar()
 
-        fun sync(now: Instant, force: Boolean = false) {
-            val found = blocking { DiarySync.readOthers(store, id, if (force) null else lastSeen) }
-            if (found != null) {
-                val local = DiarySync.withHistory(records, DiarySync.history(defaults))
-                val merged = DiarySync.takeIn(local, id, found.files, DiarySync.taken(defaults), now)
-                if (merged.snapshot.withoutHistory != local.withoutHistory) records = merged.snapshot.withoutHistory
-                DiarySync.setHistory(defaults, DiarySync.historyOf(merged.snapshot))
-                DiarySync.setTaken(defaults, merged.taken)
-                lastSeen = found.fingerprint
-            }
-            val out = DiarySync.filesToWrite(DiarySync.withHistory(records, DiarySync.history(defaults)), id, lastWritten)
-            if (out != null) {
-                blocking { DiarySync.write(out.parts, id, store) }
-                lastWritten = lastWritten + out.parts
-                DiarySync.setHistory(defaults, DiarySync.historyAfterWrite(DiarySync.history(defaults), out.history))
-            }
-            DiarySync.setLastSyncedAt(defaults, now)
-        }
+    private fun day(d: Int) = Period(PeriodTest.date(2026, 11, d), PeriodScope.DAY, cal)
 
-        /** Writes [text] into the memo [id] (made when new), as the store does: a later time, never an earlier one. */
-        fun write(memo: UUID, text: String, now: Instant) {
-            val old = records.notes.firstOrNull { it.id == memo }
-            val body = MemoText.encode(AttributedText(text))
-            if (body == null) {
-                // Blank: the memo goes and leaves a tombstone.
-                val at = SyncStamp.after(old?.updatedAt ?: now, now)
-                records = records.copy(notes = records.notes - setOfNotNull(old),
-                    deletions = records.deletions + SyncDeletion(SyncKind.NOTE, memo.toString().uppercase(), at))
-                return
-            }
-            val note = old?.copy(body = body, updatedAt = SyncStamp.after(old.updatedAt, now))
-                ?: SyncNote(memo, "day", "2026-11-03", body, now, createdAt = now)
-            records = records.copy(notes = records.notes.filter { it.id != memo } + note)
-        }
+    @Test fun storeChangesLeaveTimesAndTombstones() {
+        val store = MemoryDiaryStore()
+        val item = Todos.add("견적서", day(3), store = store)!!
+        Todos.setDone(item.id, true, store)
+        assertTrue(store.todo(item.id)!!.updatedAt > item.updatedAt)
+        assertTrue(Todos.link(item.id, day(4), store))
+        val link = Todos.entries(day(4), store).first()
+        Todos.remove(link, store)
+        Todos.delete(item.id, store)
+        val buried = store.tombstones().map { "${it.kindRaw}|${it.key}" }.sorted()
+        assertEquals(listOf("link|${link.linkID!!.swiftString}", "todo|${item.id.swiftString}"), buried)
 
-        fun text(memo: UUID): String? = records.notes.firstOrNull { it.id == memo }?.let { MemoText.decode(it.body).string }
+        Memos.save(AttributedText("오늘"), day(3), store)
+        val memo = Memos.note(day(3), store)!!
+        Memos.save(AttributedText(" "), day(3), store)
+        assertTrue(store.tombstones().any { it.kindRaw == "note" && it.key == memo.id.swiftString })
     }
+
+    @Test fun aMergedSnapshotGoesIntoTheStoreAndBackOut() {
+        val store = MemoryDiaryStore()
+        val defaults = MemoryDefaults()
+        Memos.save(AttributedText("지울 메모"), day(5), store)
+        val goneMemo = Memos.note(day(5), store)!!.id
+        val kept = Todos.add("남을 할 일", day(3), store = store)!!
+        val gone = Todos.add("지울 할 일", day(3), store = store)!!
+
+        val read = SyncRecords.read(store, defaults)
+        val arrived = note("새 메모", 10.0, key = day(3).key, title = "회의록")
+        val todos = read.todos.filter { it.id != gone.id }
+        val snapshot = read.copy(notes = listOf(arrived), todos = listOf(todos[0].copy(title = "이름 바뀐 할 일")) + todos.drop(1),
+            settings = read.settings + (SharedSettings.FIRST_WEEKDAY to SyncSetting(SettingValue.Int(2), at(5.0))))
+        val applied = SyncRecords.apply(snapshot, store, defaults)
+        assertEquals(setOf(arrived.id, goneMemo), applied.notes)
+        assertEquals(setOf("day|${day(3).key}", "day|${day(5).key}"), applied.periods)
+        assertEquals("회의록", Memos.note(day(3), store)?.title)
+        assertTrue(applied.todosChanged)
+        assertEquals(setOf(SharedSettings.FIRST_WEEKDAY), applied.settings)
+        assertEquals("새 메모", Memos.text(day(3), store).string)
+        assertNull(Memos.note(day(5), store))
+        assertEquals(listOf("이름 바뀐 할 일"), Todos.entries(day(3), store).map { it.title })
+        assertNotNull(Todos.item(kept.id, store))
+        // Reading it back gives what went in; applying again changes nothing.
+        assertEquals(snapshot.sorted, SyncRecords.read(store, defaults))
+        assertTrue(SyncRecords.apply(snapshot, store, defaults).isEmpty)
+    }
+
+    @Test fun aMemoWrittenAgainOutlivesItsDeletion() {
+        val store = MemoryDiaryStore()
+        // Deleted with a time ahead of this device's clock (the memo came from a faster one).
+        val ahead = Instant.now().plusSeconds(3600)
+        store.put(SyncTombstone("note", "day|${day(3).key}", ahead))
+        Memos.save(AttributedText("다시 씀"), day(3), store)
+        assertTrue(Memos.note(day(3), store)!!.updatedAt > ahead)
+    }
+
+    // Two devices, one store
+
+    private fun text(device: Device<*>, d: Int = 3): String = Memos.text(day(d), device.diary).string
 
     @Test fun twoDevicesTradeThroughOneStore() {
         val store = MemorySyncStore()
         val a = Device(store)
         val b = Device(store)
-        assertTrue(a.id != b.id)
-        val memo = UUID.randomUUID()
-        val item = todo(UUID.randomUUID(), "A의 할 일", at = 1.0)
+        assertTrue(a.sync.deviceID != b.sync.deviceID)
 
         // A writes a memo and a ToDo, and picks Monday.
-        a.write(memo, "A에서 쓴 메모", at(1.0))
-        a.records = a.records.copy(todos = listOf(item), settings = mapOf(SharedSettings.FIRST_WEEKDAY to SyncSetting(SettingValue.Int(2), at(1.0))))
-        a.sync(at(2.0))
-        assertTrue(SyncPart.entries.all { store.contents("${a.id}/${it.fileName}") != null })
+        Memos.save(AttributedText("A에서 쓴 메모"), day(3), a.diary, at(1.0))
+        val item = Todos.add("A의 할 일", day(3), store = a.diary)!!
+        SyncedSettings.set(SettingValue.Int(2), SharedSettings.FIRST_WEEKDAY, a.defaults)
+        blocking { a.sync.sync(at(2.0)) }
+        assertTrue(SyncPart.entries.all { store.contents("${a.sync.deviceID}/${it.fileName}") != null })
 
-        b.sync(at(3.0))
-        assertEquals("A에서 쓴 메모", b.text(memo))
-        assertEquals(listOf("A의 할 일"), b.records.todos.map { it.title })
-        assertEquals(SettingValue.Int(2), b.records.settings[SharedSettings.FIRST_WEEKDAY]?.value)
+        val applied = blocking { b.sync.sync(at(3.0)) }!!
+        assertEquals(setOf(Memos.note(day(3), a.diary)!!.id), applied.notes)
+        assertEquals("A에서 쓴 메모", text(b))
+        assertEquals(listOf("A의 할 일"), Todos.entries(day(3), b.diary).map { it.title })
+        assertEquals(2, SharedSettings.firstWeekday(b.defaults))
 
         // B ticks it and deletes the memo; A takes both in.
-        b.records = b.records.copy(todos = listOf(item.copy(isDone = true, updatedAt = SyncStamp.after(item.updatedAt, at(4.0)))))
-        b.write(memo, "", at(4.0))
-        b.sync(at(5.0))
-        a.sync(at(6.0))
-        assertEquals(true, a.records.todos.single().isDone)
-        assertNull(a.text(memo))
+        Todos.setDone(item.id, true, b.diary)
+        Memos.save(AttributedText(), day(3), b.diary, at(4.0))
+        blocking { b.sync.sync(at(5.0)) }
+        blocking { a.sync.sync(at(6.0)) }
+        assertEquals(true, Todos.item(item.id, a.diary)?.isDone)
+        assertNull(Memos.note(day(3), a.diary))
 
-        // Both edit one memo apart: each keeps both texts, the same on both devices, and it settles.
-        val shared = UUID.randomUUID()
-        a.write(shared, "처음", at(7.0))
-        a.sync(at(8.0))
-        b.sync(at(9.0))
-        a.write(shared, "처음 A가 고침", at(10.0))
-        b.write(shared, "처음 B가 고침", at(11.0))
-        a.sync(at(12.0))
-        b.sync(at(13.0))
-        a.sync(at(14.0))
+        // An unchanged store is not read again, and a pass put off takes nothing in.
+        assertEquals(SyncRecords.Applied(), blocking { a.sync.sync(at(6.5)) })
+        assertNull(blocking { b.sync.sync(at(6.5), force = true, prepare = { false }) })
+
+        // Kotlin only: both edit one memo apart; each keeps both texts, the same on both devices, and it settles.
+        Memos.save(AttributedText("처음"), day(4), a.diary, at(7.0))
+        blocking { a.sync.sync(at(8.0)) }
+        blocking { b.sync.sync(at(9.0)) }
+        Memos.save(AttributedText("처음 A가 고침"), day(4), a.diary, at(10.0))
+        Memos.save(AttributedText("처음 B가 고침"), day(4), b.diary, at(11.0))
+        blocking { a.sync.sync(at(12.0)) }
+        blocking { b.sync.sync(at(13.0)) }
+        blocking { a.sync.sync(at(14.0)) }
         val joined = "처음 B가 고침\n\n${SyncMerge.DIVIDER}\n처음 A가 고침"
-        assertEquals(joined, a.text(shared))
-        assertEquals(joined, b.text(shared))
-        repeat(2) { b.sync(at(15.0 + it), force = true); a.sync(at(17.0 + it), force = true) }
-        assertEquals(joined, a.text(shared))
-        assertEquals(joined, b.text(shared))
+        assertEquals(joined, text(a, 4))
+        assertEquals(joined, text(b, 4))
+        repeat(2) { blocking { b.sync.sync(at(15.0 + it), force = true) }; blocking { a.sync.sync(at(17.0 + it), force = true) } }
+        assertEquals(joined, text(a, 4))
+        assertEquals(joined, text(b, 4))
     }
 
     @Test fun aDeviceThatFellBehindDoesNotBringOldTextBack() {
         val store = MemorySyncStore()
         val (a, b, c) = List(3) { Device(store) }
-        val memo = UUID.randomUUID()
         // All three agree on the first text.
-        a.write(memo, "처음 글", at(1.0))
-        a.sync(at(2.0)); b.sync(at(3.0)); c.sync(at(4.0))
-        assertEquals("처음 글", c.text(memo))
+        Memos.save(AttributedText("처음 글"), day(3), a.diary, at(1.0))
+        blocking { a.sync.sync(at(2.0)); b.sync.sync(at(3.0)); c.sync.sync(at(4.0)) }
+        assertEquals("처음 글", text(c))
         // C is away while A and B move on, and A then cuts a line.
-        b.write(memo, "처음 글\n덧붙인 줄", at(5.0))
-        b.sync(at(6.0)); a.sync(at(7.0))
-        a.write(memo, "덧붙인 줄", at(8.0))
-        a.sync(at(9.0), force = true)
+        Memos.save(AttributedText("처음 글\n덧붙인 줄"), day(3), b.diary, at(5.0))
+        blocking { b.sync.sync(at(6.0)); a.sync.sync(at(7.0)) }
+        Memos.save(AttributedText("덧붙인 줄"), day(3), a.diary, at(8.0))
+        blocking { a.sync.sync(at(9.0), force = true) }
         // C's old file is no news: nothing comes back under the line.
-        assertEquals("덧붙인 줄", a.text(memo))
-        c.sync(at(10.0)); b.sync(at(11.0)); a.sync(at(12.0), force = true)
-        assertEquals(listOf("덧붙인 줄", "덧붙인 줄", "덧붙인 줄"), listOf(a, b, c).map { it.text(memo) })
+        assertEquals("덧붙인 줄", text(a))
+        blocking { c.sync.sync(at(10.0)); b.sync.sync(at(11.0)); a.sync.sync(at(12.0), force = true) }
+        assertEquals(listOf("덧붙인 줄", "덧붙인 줄", "덧붙인 줄"), listOf(a, b, c).map(::text))
     }
 }
