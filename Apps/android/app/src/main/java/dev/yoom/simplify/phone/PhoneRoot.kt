@@ -1,5 +1,6 @@
 package dev.yoom.simplify.phone
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -33,6 +38,7 @@ import dev.yoom.simplify.phone.settings.SettingsPage
 import dev.yoom.simplify.phone.todo.TodoPage
 import dev.yoom.simplify.ui.Ink
 import dev.yoom.simplify.ui.Metrics
+import dev.yoom.simplify.ui.NoticeBar
 import dev.yoom.simplify.ui.SimplifyTheme
 import dev.yoom.simplify.ui.plainClick
 import dev.yoom.simplify.ui.system
@@ -45,6 +51,8 @@ import dev.yoom.simplify.ui.system
 @Composable
 fun PhoneRoot(app: PhoneApp) {
     val model = app.model
+    // Back from 메모·할 일·설정 goes to 달력 first, as the tab bar's home; from 달력 it leaves the app.
+    BackHandler(enabled = model.tab != PhoneModel.Tab.CALENDAR) { model.tab = PhoneModel.Tab.CALENDAR }
     SimplifyTheme(showsPatterns = model.showsPatterns) {
         Column(Modifier.fillMaxSize().background(Ink.colors.paper).safeDrawingPadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -119,4 +127,15 @@ private fun TabGlyph(tab: PhoneModel.Tab, tint: Color) {
             }
         }
     }
+}
+
+/**
+ * A hint about a hidden gesture, shown until its 닫기 is pressed once; remembered on this phone only (not
+ * synced). Sample screenshots leave it out, but for the `hints` shot.
+ */
+@Composable
+fun OnceHint(app: PhoneApp, key: String, message: String, modifier: Modifier = Modifier) {
+    val defaults = app.services.defaults
+    var seen by remember(key) { mutableStateOf(defaults[key] == true || (app.services.isSample && PhoneSample.shot != "hints")) }
+    if (!seen) NoticeBar(message, modifier, warning = false, action = "닫기" to { defaults[key] = true; seen = true })
 }

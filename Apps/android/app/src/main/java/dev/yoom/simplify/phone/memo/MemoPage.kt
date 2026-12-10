@@ -1,5 +1,7 @@
 package dev.yoom.simplify.phone.memo
 
+import androidx.activity.compose.BackHandler
+import dev.yoom.simplify.phone.OnceHint
 import dev.yoom.simplify.phone.PhoneSample
 import kotlinx.coroutines.delay
 import android.content.ActivityNotFoundException
@@ -143,6 +145,8 @@ private fun MemoBox(app: PhoneApp, model: PhoneModel, writing: Boolean, setWriti
         setWriting(false)
     }
 
+    // Back with the editor open (the keyboard already away) ends writing before it would leave the tab.
+    BackHandler(enabled = showsEditor) { endEditing() }
     var wasShowing by remember { mutableStateOf(false) }
     LaunchedEffect(showsEditor) {
         model.isEditingMemo = showsEditor
@@ -215,6 +219,10 @@ private fun MemoBox(app: PhoneApp, model: PhoneModel, writing: Boolean, setWriti
             val id = tab.id ?: return@TabRow
             if (memos.asksToDelete(id)) deleting = tab else memos.delete(id)
         })
+        if (!showsEditor && memos.tabs.any { it.id != null && it.name != PhoneMemos.periodName(period.scope) }) {
+            OnceHint(app, "hintMemoTabMenu", "메모 탭을 길게 누르면 이름 바꾸기·옮기기·지우기를 할 수 있어요.",
+                Modifier.padding(horizontal = Metrics.spaceL).padding(top = Metrics.spaceS))
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (memos.isUnreadable) {
                 Text("이 메모는 이 버전에서 열 수 없어요. 앱을 업데이트해 주세요.", Modifier.padding(Metrics.spaceXl), style = system(15f), color = c.inkSoft)

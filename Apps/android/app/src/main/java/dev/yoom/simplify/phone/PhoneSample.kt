@@ -25,7 +25,7 @@ import java.time.Instant
  * ([AppServices.isSample]): no sync, no account, nothing of the app's own data opened. 오늘 is 12월 7일.
  */
 object PhoneSample {
-    /** Which screen the run opens: `month`, `folded`, `week`, `event`, `memo`, `write`, `todo`, `todofolded`, `adding`, `import`, `settings`, `icloud`. */
+    /** Which screen the run opens: `month`, `folded`, `week`, `event`, `memo`, `write`, `todo`, `todofolded`, `adding`, `import`, `settings`, `icloud`; `hints` is 할 일 with the one-time hints showing. */
     var shot: String? = null
         private set
 
@@ -40,7 +40,7 @@ object PhoneSample {
     private fun open(model: PhoneModel, shot: String) {
         when (shot) {
             "memo", "write" -> model.tab = PhoneModel.Tab.MEMO
-            "todo", "adding", "import" -> model.tab = PhoneModel.Tab.TODO
+            "todo", "adding", "import", "hints" -> model.tab = PhoneModel.Tab.TODO
             "todofolded" -> { model.tab = PhoneModel.Tab.TODO; model.foldedTodos = setOf(PeriodScope.WEEK) }
             "week" -> model.calendarMode = PhoneModel.CalendarMode.WEEK
             "folded" -> { model.calendarMode = PhoneModel.CalendarMode.MONTH; model.isMonthFolded = true }

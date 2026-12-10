@@ -1,5 +1,6 @@
 package dev.yoom.simplify.phone.todo
 
+import dev.yoom.simplify.phone.OnceHint
 import dev.yoom.simplify.phone.PhoneSample
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
@@ -190,6 +191,10 @@ fun TodoPage(app: PhoneApp) {
     ) {
         PeriodHeader(model, PeriodScope.DAY) { TodayButton(model) }
         Spine()
+        if (groups.values.any { it.isNotEmpty() }) {
+            OnceHint(app, "hintTodoRowMenu", "할 일을 길게 누르면 이름·색·넘기기를 고칠 수 있어요.",
+                Modifier.padding(horizontal = Metrics.spaceXl).padding(top = Metrics.spaceM))
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(scrollAway)) {
             for (scope in scopes) {
                 val entries = groups[scope].orEmpty()
