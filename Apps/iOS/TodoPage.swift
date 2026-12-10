@@ -67,7 +67,10 @@ struct TodoPage: View {
         }
         #if DEBUG && targetEnvironment(simulator)
         .task {
-            if PhoneSample.shot == "import" { importing = period(.day) }
+            if PhoneSample.shot == "import" || PhoneSample.shot == "import-discard" { importing = period(.day) }
+            if PhoneSample.shot == "pass-discard", let scope = [PeriodScope.day, .week, .month].first(where: { !todos.entries(for: period($0)).isEmpty }) {
+                passing = (todos.entries(for: period(scope))[0], period(scope))
+            }
             if PhoneSample.shot == "adding" { try? await Task.sleep(for: .seconds(1)); open(.week) }
         }
         #endif
@@ -341,11 +344,12 @@ private struct TodoImportSheet: View {
     @State private var todos: [TodoItem] = []
     @State private var lines: [Memos.FoundLine] = []
     @State private var picked: Set<String> = []
+    @State private var askingDiscard = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("취소") { dismiss() }.buttonStyle(DrawnButtonStyle(.plain))
+                Button("취소") { if picked.isEmpty { dismiss() } else { askingDiscard = true } }.buttonStyle(DrawnButtonStyle(.plain))
                 Spacer()
                 Text("할 일 가져오기").font(.system(size: 15, weight: .semibold))
                 Spacer()
@@ -381,6 +385,15 @@ private struct TodoImportSheet: View {
         .presentationBackground(Color.paper)
         .presentationCornerRadius(0)
         .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.lineSpine) }
+        .discardGuard(!picked.isEmpty, asking: $askingDiscard) { dismiss() }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            guard PhoneSample.shot == "import-discard" else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if let line = lines.first { picked.insert(lineKey(line)) }
+            askingDiscard = true
+        }
+        #endif
         // Read once, when the sheet opens; picking does not move rows around.
         .onAppear {
             todos = memos.todos.open(notIn: period)
@@ -444,18 +457,22 @@ private struct TodoPassSheet: View {
     let todos: TodoBook
     @Environment(\.dismiss) private var dismiss
     @State private var day: Date
+    /// The day the sheet opened on: another one picked is a change to ask about before it goes.
+    private let firstDay: Date
+    @State private var askingDiscard = false
 
     init(entry: TodoEntry, from: Period, model: PhoneModel, todos: TodoBook) {
         self.entry = entry
         self.model = model
         self.todos = todos
-        _day = State(initialValue: from.calendar.date(byAdding: .day, value: 1, to: from.start) ?? from.start)
+        firstDay = from.calendar.date(byAdding: .day, value: 1, to: from.start) ?? from.start
+        _day = State(initialValue: firstDay)
     }
 
     var body: some View {
         VStack(spacing: Metrics.spaceM) {
             HStack {
-                Button("취소") { dismiss() }.buttonStyle(DrawnButtonStyle(.plain))
+                Button("취소") { if day == firstDay { dismiss() } else { askingDiscard = true } }.buttonStyle(DrawnButtonStyle(.plain))
                 Spacer()
                 Text("넘기기").font(.system(size: 15, weight: .semibold))
                 Spacer()
@@ -477,6 +494,15 @@ private struct TodoPassSheet: View {
         .presentationBackground(Color.paper)
         .presentationCornerRadius(0)
         .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.lineSpine) }
+        .discardGuard(day != firstDay, asking: $askingDiscard) { dismiss() }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            guard PhoneSample.shot == "pass-discard" else { return }
+            try? await Task.sleep(for: .seconds(1))
+            day = model.calendar.date(byAdding: .day, value: 3, to: firstDay)!
+            askingDiscard = true
+        }
+        #endif
     }
 
     private func finish(_ scope: PeriodScope) {

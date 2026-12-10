@@ -63,7 +63,14 @@ struct CalendarPage: View {
             EventDetailSheet(occurrence: occurrence, calendars: calendars, calendar: model.calendar)
         }
         #if DEBUG && targetEnvironment(simulator)
-        .task { if PhoneSample.shot == "event" { newEvent() } }
+        .task {
+            if PhoneSample.shot == "event" { newEvent() }
+            // `event-discard`, `event-delete`: an event of the day open, asking (EventSheet).
+            if PhoneSample.shot?.hasPrefix("event-") == true {
+                try? await Task.sleep(for: .seconds(1.5))
+                if let occurrence = calendars.slots[model.selectedDay]?.lazy.compactMap(\.occurrence).first { open(occurrence) }
+            }
+        }
         #endif
     }
 
