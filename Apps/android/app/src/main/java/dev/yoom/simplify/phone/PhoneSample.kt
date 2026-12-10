@@ -17,6 +17,14 @@ import dev.yoom.simplify.core.store.MemoParagraph
 import dev.yoom.simplify.core.store.Memos
 import dev.yoom.simplify.core.store.Todos
 import dev.yoom.simplify.data.AppServices
+import dev.yoom.simplify.wide.WideModel
+import dev.yoom.simplify.wide.event.EventAnchor
+import dev.yoom.simplify.wide.event.EventPopoverState
+import dev.yoom.simplify.wide.event.edit
+import dev.yoom.simplify.wide.event.newEvent
+import dev.yoom.simplify.wide.event.openEvent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.Instant
 
 /**
@@ -25,7 +33,11 @@ import java.time.Instant
  * ([AppServices.isSample]): no sync, no account, nothing of the app's own data opened. 오늘 is 12월 7일.
  */
 object PhoneSample {
-    /** Which screen the run opens: `month`, `folded`, `week`, `event`, `memo`, `write`, `todo`, `todofolded`, `adding`, `import`, `settings`, `icloud`; `hints` is 할 일 with the one-time hints showing. */
+    /**
+     * Which screen the run opens: `month`, `folded`, `week`, `event`, `memo`, `write`, `todo`, `todofolded`, `adding`, `import`,
+     * `settings`, `icloud`; `hints` is 할 일 with the one-time hints showing. On the wide screen (the Fold unfolded in
+     * landscape) `wide`, `wide-event`, `wide-editor`, `wide-scope`, `wide-write`, `wide-all`, `wide-settings`, `wide-general` ([openWide]).
+     */
     var shot: String? = null
         private set
 
@@ -34,7 +46,38 @@ object PhoneSample {
         val services = AppServices(context, isSample = true)
         val calendar = SimplifyCalendar(1)
         seed(services, calendar)
-        return PhoneApp(services, calendar.instant(2026, 12, 7, 9)).also { open(it.model, shot) }
+        return PhoneApp(services, calendar.instant(2026, 12, 7, 9)).also {
+            open(it.model, shot)
+            openWide(it, shot)
+        }
+    }
+
+    /**
+     * The wide screen's shots (Swift's `PhoneSample.openWide`), once the month's events are read in: the second
+     * event of 12월 7일 in the panel for the popover. `wide-write` (a memo being written in the panel) and
+     * `wide-general` (설정 › 일반) are for the panel and the settings box to pick up from [shot].
+     */
+    private fun openWide(app: PhoneApp, shot: String) {
+        if (!shot.startsWith("wide")) return
+        val wide = app.wide
+        val day = wide.calendar.instant(2026, 12, 7)
+        wide.select(day)
+        wide.memoLayout = if (shot == "wide-all") WideModel.MemoLayout.ALL else WideModel.MemoLayout.ONE
+        app.scope.launch {
+            delay(1500)
+            val occurrence = app.calendars.slots[day]?.drop(1)?.firstOrNull()?.occurrence ?: return@launch
+            val anchor = EventAnchor.row(occurrence.id, day, EventAnchor.Place.PANEL)
+            when (shot) {
+                "wide-event" -> wide.openEvent(occurrence, day, anchor, app.calendars)
+                "wide-editor" -> wide.newEvent(day, app.calendars)
+                "wide-settings", "wide-general" -> wide.isSettingsOpen = true
+                "wide-scope" -> {
+                    wide.openEvent(occurrence, day, anchor, app.calendars)
+                    wide.edit(occurrence, app.calendars)
+                    wide.popover = wide.popover?.copy(question = EventPopoverState.Question.SAVE_SCOPE)
+                }
+            }
+        }
     }
 
     private fun open(model: PhoneModel, shot: String) {

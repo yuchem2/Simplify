@@ -5,6 +5,7 @@ import dev.yoom.simplify.phone.calendar.CalendarController
 import dev.yoom.simplify.phone.memo.PhoneMemos
 import dev.yoom.simplify.phone.settings.PhoneSync
 import dev.yoom.simplify.phone.todo.TodoBook
+import dev.yoom.simplify.wide.WideModel
 import kotlinx.coroutines.MainScope
 import java.time.Instant
 
@@ -16,6 +17,8 @@ import java.time.Instant
 class PhoneApp(val services: AppServices, now: Instant = Instant.now()) {
     val scope = MainScope()
     val model = PhoneModel(services.defaults, now)
+    /** The wide screen's own view state (Swift's iPad `AppModel`), shown from `WIDE_MIN_WIDTH`. */
+    val wide = WideModel(services.defaults, now)
     val calendars = CalendarController(this)
     val todos = TodoBook(this)
     val memos = PhoneMemos(this)
@@ -39,7 +42,9 @@ class PhoneApp(val services: AppServices, now: Instant = Instant.now()) {
     /** The minute, the day or the time zone moved on: a new zone rebuilds the calendar, a new day moves today. */
     fun clockChanged() {
         if (services.isSample) return
-        if (model.calendar.zone != java.time.ZoneId.systemDefault()) model.rebuildCalendar() else model.refreshToday()
+        val zone = java.time.ZoneId.systemDefault()
+        if (model.calendar.zone != zone) model.rebuildCalendar() else model.refreshToday()
+        if (wide.calendar.zone != zone) wide.timeZoneDidChange() else wide.refreshToday()
     }
 
     /** The app went behind: whatever waits is written now. */

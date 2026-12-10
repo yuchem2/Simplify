@@ -295,6 +295,7 @@ class PhoneSync(private val app: PhoneApp) {
         app.model.diaryChanged()
         if (applied.settings.isNotEmpty()) {
             app.model.takeSyncedSettings()
+            app.wide.takeSyncedSettings()
             app.calendars.takeSyncedSettings()
         }
     }

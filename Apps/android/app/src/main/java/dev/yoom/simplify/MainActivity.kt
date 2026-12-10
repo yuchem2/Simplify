@@ -8,8 +8,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.ui.unit.dp
-import dev.yoom.simplify.phone.PhoneRoot
+import dev.yoom.simplify.wide.ScreenRoot
 
 class MainActivity : ComponentActivity() {
     private val phone get() = (application as SimplifyApplication).phone
@@ -26,8 +25,8 @@ class MainActivity : ComponentActivity() {
             (application as SimplifyApplication).sampleShot = intent.getStringExtra("SIMPLIFY_SHOT") ?: "month"
         }
         enableEdgeToEdge()
-        // A4 brings the Mac screen from WIDE_MIN_WIDTH; until then the phone screen at every width.
-        setContent { PhoneRoot(phone) }
+        // The Mac screen from WIDE_MIN_WIDTH (the Fold unfolded in landscape), the phone's below it.
+        setContent { ScreenRoot(phone) }
     }
 
     override fun onResume() {
@@ -47,6 +46,3 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 }
-
-/** From this width the Mac screen is shown (iOS ScreenRoot / MainView.minWidth). */
-val WIDE_MIN_WIDTH = 790.dp

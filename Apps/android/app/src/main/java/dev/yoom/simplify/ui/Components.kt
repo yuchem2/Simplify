@@ -36,6 +36,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -78,9 +81,11 @@ fun <T> SegmentedTabs(
     fillsWidth: Boolean = false,
     textSize: Float = TextStyleToken.body.size,
     disabled: Set<T> = emptySet(),
+    shape: Shape = RectangleShape,
 ) {
     val c = Ink.colors
-    Row(modifier.height(IntrinsicSize.Min).border(Metrics.line, c.ink)) {
+    // Only the wide screen's top bar rounds them (`MainBarControls.titleBarRadius`); the ends' fills follow the corners.
+    Row(modifier.height(IntrinsicSize.Min).clip(shape).border(Metrics.line, c.ink, shape)) {
         options.forEachIndexed { index, (value, label) ->
             if (index > 0) Box(Modifier.width(Metrics.line).fillMaxHeight().background(c.ink))
             val isOn = value == selection
@@ -143,7 +148,8 @@ enum class ButtonKind { Plain, Primary, Text, DangerText, Danger }
  * is an underlined word, the danger kinds do what cannot be undone: delete, drop edits, disconnect.
  */
 @Composable
-fun DrawnButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.Plain, enabled: Boolean = true) {
+fun DrawnButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.Plain, enabled: Boolean = true,
+                shape: Shape = RectangleShape) {
     val c = Ink.colors
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -170,7 +176,7 @@ fun DrawnButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifie
                 else -> c.ink
             }
             Box(
-                modifier.heightIn(min = 32.dp).widthIn(min = 32.dp).background(fill).border(Metrics.line, outline).then(click)
+                modifier.heightIn(min = 32.dp).widthIn(min = 32.dp).background(fill, shape).border(Metrics.line, outline, shape).then(click)
                     .padding(horizontal = Metrics.spaceL),
                 contentAlignment = Alignment.Center,
             ) {
