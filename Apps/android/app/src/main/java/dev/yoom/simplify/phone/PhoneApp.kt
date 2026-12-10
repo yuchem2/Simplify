@@ -24,6 +24,9 @@ class PhoneApp(val services: AppServices, now: Instant = Instant.now()) {
     val memos = PhoneMemos(this)
     val sync = PhoneSync(this)
 
+    /** The wide screen was the last one shown ([dev.yoom.simplify.wide.ScreenRoot]); here, so a recreated activity does not hand over again. */
+    var showsWide = false
+
     /** The activity is in front (between [resumed] and [paused]). */
     var isResumed = false
         private set

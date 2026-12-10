@@ -243,15 +243,15 @@ class WideModel(private val defaults: Defaults, now: Instant = Instant.now()) {
     /** A new time zone: the same calendar dates (the 26th stays the 26th) under a calendar in the new zone. */
     fun timeZoneDidChange(now: Instant = Instant.now()) = rebuildCalendar(now)
 
-    /** A new calendar (another zone or first weekday) keeping the same calendar dates. */
-    private fun rebuildCalendar(now: Instant = Instant.now()) {
+    /** A new calendar (another zone or first weekday) keeping the same calendar dates; today too, unless [now] is given (the sample keeps its own). */
+    private fun rebuildCalendar(now: Instant? = null) {
         val old = calendar
         val new = SimplifyCalendar(SharedSettings.firstWeekday(defaults))
         fun carry(date: Instant) = new.startOfDay(old.date(date))
         calendar = new
         selectedDay = carry(selectedDay)
         month = Period(carry(month.start), PeriodScope.MONTH, new)
-        today = new.startOfDay(now)
+        today = now?.let(new::startOfDay) ?: carry(today)
     }
 
     fun isToday(day: Instant) = day == today

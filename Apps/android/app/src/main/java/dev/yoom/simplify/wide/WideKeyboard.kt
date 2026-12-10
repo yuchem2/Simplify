@@ -103,7 +103,7 @@ private fun WideModel.run(command: Command, app: PhoneApp): Boolean {
     // The popover's details: Return edits, ⌫ asks to delete (Swift's `EventDetailView` keys); Esc closes any of it.
     if (command == Command.ESCAPE) {
         when {
-            isSettingsOpen -> closeSettings(calendars)
+            isSettingsOpen -> closeSettings(app)
             state != null -> requestClosePopover()
             else -> return todoKeys?.invoke(command) == true
         }
@@ -119,7 +119,7 @@ private fun WideModel.run(command: Command, app: PhoneApp): Boolean {
     }
     if (isModalOpen) return false
     // A picked ToDo takes ⌫ Return Space (and Esc above) first, as the Mac's ToDo row holds the keys once clicked.
-    if (command in setOf(Command.DELETE, Command.OPEN, Command.SPACE) && todoKeys?.invoke(command) == true) return true
+    if (command in setOf(Command.DELETE, Command.OPEN, Command.SPACE) && selectedEventID == null && todoKeys?.invoke(command) == true) return true
     val showsEvents = pageView != WideModel.CalendarView.YEAR
     when (command) {
         Command.SETTINGS -> isSettingsOpen = true

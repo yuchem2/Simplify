@@ -176,17 +176,22 @@ fun Modifier.movesEvent(occurrence: EventOccurrence, day: Instant, calendars: Ca
     if (!calendars.isWritable(occurrence.sourceID)) this
     // The detector form: the plain one waits for taps itself and eats the tap of the row's click around it.
     // shortcut: this form is deprecated in Compose 1.13; move to a start detector once one can be passed.
-    else dragAndDropSource(block = {
-        detectDragGesturesAfterLongPress(onDragStart = {
-            startTransfer(DragAndDropTransferData(
-                ClipData(ClipDescription(occurrence.title, arrayOf(EVENT_DRAG_MIME)), ClipData.Item(occurrence.id)),
-                localState = EventDragItem(occurrence.id, day),
-            ))
-        }) { _, _ -> }
-    })
-        // The row draws in its own layer: the source keeps a recording of what is under it for the lifted row, and
-        // without a layer that recording goes stale when the row is picked (filled with ink).
-        .graphicsLayer()
+    else composed {
+        // The block is read once per pointer coroutine: a reused row reads its current event and day here, not the first ones.
+        val item by rememberUpdatedState(occurrence to day)
+        dragAndDropSource(block = {
+            detectDragGesturesAfterLongPress(onDragStart = {
+                val (event, on) = item
+                startTransfer(DragAndDropTransferData(
+                    ClipData(ClipDescription(event.title, arrayOf(EVENT_DRAG_MIME)), ClipData.Item(event.id)),
+                    localState = EventDragItem(event.id, on),
+                ))
+            }) { _, _ -> }
+        })
+            // The row draws in its own layer: the source keeps a recording of what is under it for the lifted row, and
+            // without a layer that recording goes stale when the row is picked (filled with ink).
+            .graphicsLayer()
+    }
 
 /** Takes an event row dropped here and moves the event to [day]; [isTargeted] is on while one is held over it. */
 fun Modifier.takesEvent(day: Instant, isTargeted: MutableState<Boolean>, app: PhoneApp, wide: WideModel): Modifier = composed {

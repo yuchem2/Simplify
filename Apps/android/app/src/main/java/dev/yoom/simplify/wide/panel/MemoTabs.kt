@@ -167,7 +167,7 @@ internal fun MemoSection(
         TabsRow(memos, memo, tabs)
         // Clipped: the editor's table grid is drawn past its view's edges while it scrolls.
         Box(modifier.fillMaxWidth().height(height).clipToBounds()) {
-            MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false)
+            MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, backEnds = !app.wide.isModalOpen)
         }
     } else {
         // To the panel's foot, as 하나씩's memo is, and scrolled inside: the events and ToDos stay put.
@@ -216,7 +216,9 @@ private fun TabLabel(
     val id = tab.id
     val renaming = id != null && memo.renaming == id
     var menuOpen by remember { mutableStateOf(false) }
-    val canDrag = id != null && ids.size > 1 && memo.renaming == null
+    // A memo that cannot be read stays where it is (Swift's `canMove`); read again only when the tabs change.
+    val canMove = remember(id, ids, memos.tabs, memos.isUnreadable) { id != null && ids.size > 1 && memos.canMove(id) }
+    val canDrag = canMove && memo.renaming == null
     val face = style.copy(fontWeight = if (isOn && !isHeader) FontWeight.W600 else style.fontWeight)
     val lineHeight = if (isHeader) (if (isOn) Metrics.lineSpine else Metrics.line) else Metrics.lineSpine
     val lineColor = when {
@@ -242,7 +244,7 @@ private fun TabLabel(
                         tapsAtOnce = true,
                     ),
                 )
-                .semantics { selected = isOn; role = Role.Tab }
+                .semantics(mergeDescendants = true) { selected = isOn; role = Role.Tab }
                 // Room under the letters for the line, so letters that reach lower never touch it.
                 .padding(bottom = Metrics.spaceXs + if (isHeader) 0.dp else Metrics.lineSpine),
         ) {
@@ -251,7 +253,7 @@ private fun TabLabel(
         InkMenu(menuOpen, { menuOpen = false }, {
             val entries = mutableListOf<InkMenuEntry>(InkMenuEntry.Item("이름 바꾸기") { memo.startRenaming(id) })
             if (id != null && ids.size > 1) {
-                val movable = memo.renaming == null && memos.canMove(id)
+                val movable = memo.renaming == null && canMove
                 entries += InkMenuEntry.Item("앞으로 옮기기", isEnabled = movable && index > 0) { memos.move(id, -1) }
                 entries += InkMenuEntry.Item("뒤로 옮기기", isEnabled = movable && index < ids.size - 1) { memos.move(id, 1) }
             }
@@ -343,7 +345,7 @@ private fun AllMemos(
                 Column(Modifier.fillMaxWidth().reorderItem(reorder, tab.id), verticalArrangement = Arrangement.spacedBy(Metrics.spaceXs)) {
                     TabLabel(memos, memo, tab, tab.id == memos.noteID, header, isHeader = true, index, ids, reorder)
                     if (tab.id == memos.noteID) {
-                        MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, fitsText = true)
+                        MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, fitsText = true, backEnds = !app.wide.isModalOpen)
                     } else {
                         StoredMemo(app, tab.id) {
                             memo.select(tab.id)

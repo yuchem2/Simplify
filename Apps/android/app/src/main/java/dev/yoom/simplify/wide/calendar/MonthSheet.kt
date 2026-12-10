@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -207,7 +208,7 @@ private fun DayCell(
         Column(Modifier.fillMaxSize().padding(MonthSheetMetrics.dateInset), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             DateLine(calendar.date(day).dayOfMonth, isToday, hasMemo, todoCount, width,
                 if (!inMonth) c.inkFaint else if (wide.isRedDay(day) || isHoliday) c.holiday else c.ink)
-            shown.forEach { slot ->
+            shown.forEach { slot -> key(slot?.occurrence?.id, day) {
                 if (marksOnly && slot != null && !isLined(slot)) {
                     MarkRow(app, wide, day, slots.filter { !isLined(it) }, inMonth)
                 } else if (slot != null) {
@@ -232,7 +233,7 @@ private fun DayCell(
                     // A row kept for a band that runs on other days of the week.
                     Spacer(Modifier.height((textSize.rowHeight - 2).dp))
                 }
-            }
+            } }
             if (hidden > 0) {
                 Text("+${hidden}개 더", Modifier.padding(start = (textSize.markSize + 4).dp),
                     style = system(0f, FontWeight.W500).copy(fontSize = fixedSp(textSize.points)), color = c.inkSoft, maxLines = 1, softWrap = false)
@@ -277,7 +278,7 @@ private fun MarkRow(app: PhoneApp, wide: WideModel, day: Instant, slots: List<Oc
     val size = wide.cellTextSize
     Row(Modifier.fillMaxWidth().height((size.rowHeight - 2).dp).clipToBounds(), horizontalArrangement = Arrangement.spacedBy(Metrics.spaceXxs),
         verticalAlignment = Alignment.CenterVertically) {
-        slots.forEach { slot ->
+        slots.forEach { slot -> key(slot.occurrence.id, day) {
             val anchor = EventAnchor.row(slot.occurrence.id, day, EventAnchor.Place.MONTH)
             val look = look(calendars.sources[slot.occurrence.sourceID])
             Box(
@@ -288,7 +289,7 @@ private fun MarkRow(app: PhoneApp, wide: WideModel, day: Instant, slots: List<Oc
                     .movesEvent(slot.occurrence, day, calendars)
                     .semantics { contentDescription = slot.occurrence.title },
             ) { Mark(look.ink, size = size.markSize.dp, shape = look.shape) }
-        }
+        } }
     }
 }
 
