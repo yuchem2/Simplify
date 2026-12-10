@@ -9,7 +9,21 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-// The HTTP transport itself comes with the network clients (A2).
+/** One HTTP request, as Swift's `URLRequest` carries it. */
+class HttpRequest(val method: String, val url: String, val headers: Map<String, String> = emptyMap(), val body: ByteArray? = null)
+
+/** [headers] keys are lowercase, as `HTTPURLResponse.value(forHTTPHeaderField:)` ignores case. */
+class HttpResponse(val status: Int, val body: ByteArray, val headers: Map<String, String> = emptyMap()) {
+    fun header(name: String): String? = headers[name.lowercase()]
+}
+
+/**
+ * Sends one HTTP request: OkHttp in the app, a fake in tests. Blocking, so callers run it off the
+ * main thread; throws [java.io.IOException] when there is no answer at all (Swift's `URLError`).
+ */
+fun interface HTTPTransport {
+    fun send(request: HttpRequest): HttpResponse
+}
 
 /** Why syncing a calendar account stopped. JSON matches Swift's synthesized `Codable`. */
 @Serializable(with = CalendarSyncError.Serializer::class)
