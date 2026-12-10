@@ -217,6 +217,42 @@ fun WideModel.moveEvent(item: EventDragItem, day: Instant, calendars: CalendarCo
     return true
 }
 
+/** Return on the month, week or the small month's list: the picked event's details. */
+fun WideModel.openSelectedEvent(calendars: CalendarController): Boolean {
+    val occurrence = selectedOccurrence(calendars) ?: return false
+    popover = EventPopoverState(EventPopoverState.Content.Detail(occurrence), EventAnchor.row(occurrence.id, selectedDay, calendarPlace))
+    return true
+}
+
+/** ⌫ on the month or week: asks before deleting the picked event. Read-only events stay as they are. */
+fun WideModel.deleteSelectedEvent(calendars: CalendarController): Boolean {
+    val occurrence = selectedOccurrence(calendars)?.takeIf { calendars.isWritable(it.sourceID) } ?: return false
+    popover = EventPopoverState(EventPopoverState.Content.Detail(occurrence), EventAnchor.row(occurrence.id, selectedDay, calendarPlace),
+        EventPopoverState.Question.DELETE)
+    return true
+}
+
+/** Tab / Shift+Tab on the month or week: the chosen day's next or previous event. */
+fun WideModel.moveEventSelection(by: Int, calendars: CalendarController): Boolean {
+    val slots = calendars.slots[selectedDay].orEmpty()
+    if (slots.isEmpty()) return false
+    val index = slots.indexOfFirst { it.occurrence.id == selectedEventID }.takeIf { it >= 0 }
+    val next = index?.let { (it + by + slots.size) % slots.size } ?: if (by > 0) 0 else slots.size - 1
+    selectedEventID = slots[next].occurrence.id
+    return true
+}
+
+/** Where the keys' popover points: the month sheet or week grid on screen, or the small month's list beside a wide panel. */
+private val WideModel.calendarPlace: EventAnchor.Place
+    get() = when {
+        isPanelWide && !isPanelHidden -> if (panelScope == dev.yoom.simplify.core.period.PeriodScope.DAY) EventAnchor.Place.PANEL else EventAnchor.Place.WEEK
+        calendarView == WideModel.CalendarView.WEEK -> EventAnchor.Place.WEEK_GRID
+        else -> EventAnchor.Place.MONTH
+    }
+
+private fun WideModel.selectedOccurrence(calendars: CalendarController) =
+    calendars.slots[selectedDay]?.firstOrNull { it.occurrence.id == selectedEventID }?.occurrence
+
 /** Back, or a tap outside: a question goes back to what it was over, an editor with changes asks first. */
 fun WideModel.requestClosePopover() {
     val state = popover ?: return

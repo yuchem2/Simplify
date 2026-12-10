@@ -82,6 +82,8 @@ class WideModel(private val defaults: Defaults, now: Instant = Instant.now()) {
     var popover by mutableStateOf<EventPopoverState?>(null)
     /** The event picked with a tap, by occurrence id. */
     var selectedEventID by mutableStateOf<String?>(null)
+    /** The panel's picked ToDo takes ⌫ Return Space Esc while one is picked (set by its list; not state). */
+    var todoKeys: ((dev.yoom.simplify.core.design.WideKeys.Command) -> Boolean)? = null
     /** Settings or the event popover is up; the calendar's menus and the top bar wait. */
     val isModalOpen: Boolean get() = isSettingsOpen || popover != null
 

@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import dev.yoom.simplify.wide.escapes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -121,6 +122,10 @@ internal class PanelMemoState(private val memos: PhoneMemos) {
         renamedFrom = memos.tabs.firstOrNull { it.id == id }?.name ?: ""
         renameText = renamedFrom
         renaming = id
+    }
+
+    fun cancelRename() {
+        renaming = null
     }
 
     fun commitRename() {
@@ -267,7 +272,8 @@ private fun NameField(memo: PanelMemoState, style: TextStyle) {
         Text(memo.renameText.ifEmpty { " " } + " ", Modifier.alpha(0f), style = style, maxLines = 1)
         BasicTextField(
             memo.renameText, { memo.renameText = it },
-            Modifier.matchParentSize().focusRequester(requester).onFocusChanged {
+            // Esc puts the name back (Swift's `InlineNameField`).
+            Modifier.matchParentSize().escapes(memo::cancelRename).focusRequester(requester).onFocusChanged {
                 if (it.isFocused) hadFocus = true else if (hadFocus) memo.commitRename()
             }.semantics { contentDescription = "메모 이름" },
             textStyle = style.copy(color = c.ink),

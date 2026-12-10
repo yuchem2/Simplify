@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +46,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import dev.yoom.simplify.core.design.WideKeys
+import dev.yoom.simplify.wide.escapes
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.yoom.simplify.core.design.MemoReorder
@@ -111,6 +115,23 @@ internal fun TodoList(
         picked = entry.id
     }
 
+    // A hardware keyboard: the picked row's ⌫ Return Space Esc (Swift's `handleKey`).
+    val shown by rememberUpdatedState(rows)
+    DisposableEffect(wide, period) {
+        val keys: (WideKeys.Command) -> Boolean = keys@{ command ->
+            val entry = shown.firstOrNull { it.id == picked }?.takeIf { editing == null } ?: return@keys false
+            when (command) {
+                WideKeys.Command.DELETE -> book.remove(entry)
+                WideKeys.Command.OPEN -> startEditing(entry)
+                WideKeys.Command.SPACE -> book.setDone(entry.todoID, !entry.isDone)
+                WideKeys.Command.ESCAPE -> picked = null
+                else -> return@keys false
+            }
+            true
+        }
+        wide.todoKeys = keys
+        onDispose { if (wide.todoKeys === keys) wide.todoKeys = null }
+    }
     LaunchedEffect(period) { scroll.scrollTo(0) }
     // The row just added comes in last, scrolled into view.
     LaunchedEffect(rows.size) { if (revealsEnd) { scroll.animateScrollTo(scroll.maxValue); revealsEnd = false } }
@@ -133,7 +154,7 @@ internal fun TodoList(
                             entry, wide, facts, isChosen = picked == entry.id && editing != entry.id,
                             isActive = editing == entry.id || menuRow == entry.id, isLifted = reorder.dragging == entry.id,
                             editing = editing == entry.id, editTitle = editTitle, onEditTitle = { editTitle = it },
-                            finishEditing = { finishEditing(entry) },
+                            finishEditing = { finishEditing(entry) }, cancelEditing = { editing = null },
                             toggle = { book.setDone(entry.todoID, !entry.isDone) }, show = show,
                             modifier = Modifier.pressGestures(
                                 entry.id, tapLabel = "고르기", holdLabel = "메뉴",
@@ -170,7 +191,7 @@ private fun EndLine(modifier: Modifier) = Box(modifier.fillMaxWidth().height(Met
 @Composable
 private fun TodoRow(
     entry: TodoEntry, wide: WideModel, facts: PanelFacts, isChosen: Boolean, isActive: Boolean, isLifted: Boolean,
-    editing: Boolean, editTitle: String, onEditTitle: (String) -> Unit, finishEditing: () -> Unit,
+    editing: Boolean, editTitle: String, onEditTitle: (String) -> Unit, finishEditing: () -> Unit, cancelEditing: () -> Unit,
     toggle: () -> Unit, show: (Period, UUID) -> Unit, modifier: Modifier,
 ) {
     val c = Ink.colors
@@ -184,7 +205,7 @@ private fun TodoRow(
         CheckBox(entry.isDone, Modifier.padding(top = Metrics.spaceXxs).plainClick(role = Role.Checkbox, onClick = toggle), onInk = isChosen)
         Column(Modifier.weight(1f)) {
             if (editing) {
-                RenameField(editTitle, onEditTitle, finishEditing)
+                RenameField(editTitle, onEditTitle, finishEditing, cancelEditing)
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(Metrics.spaceS)) {
                     entry.label?.let { Mark(c.ink(it), Modifier.alignBy { m -> m.measuredHeight / 2 + lift }, size = 8.dp, shape = it.markShape) }
@@ -253,15 +274,15 @@ private fun menu(c: TokenColors, entry: TodoEntry, period: Period, app: PhoneApp
     )
 }
 
-/** The row's title as a field in its place: Return or losing focus keeps the name. */
+/** The row's title as a field in its place: Return or losing focus keeps the name, Esc puts it back. */
 @Composable
-private fun RenameField(title: String, onTitle: (String) -> Unit, finish: () -> Unit) {
+private fun RenameField(title: String, onTitle: (String) -> Unit, finish: () -> Unit, cancel: () -> Unit) {
     val c = Ink.colors
     val requester = remember { FocusRequester() }
     var hadFocus by remember { mutableStateOf(false) }
     BasicTextField(
         title, onTitle,
-        Modifier.fillMaxWidth().background(c.paper).focusRequester(requester).onFocusChanged {
+        Modifier.fillMaxWidth().background(c.paper).escapes(cancel).focusRequester(requester).onFocusChanged {
             if (it.isFocused) hadFocus = true else if (hadFocus) finish()
         },
         textStyle = TextStyleToken.item.style.copy(color = c.ink),

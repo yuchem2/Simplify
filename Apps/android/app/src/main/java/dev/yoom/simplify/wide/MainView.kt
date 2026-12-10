@@ -110,7 +110,7 @@ fun MainView(app: PhoneApp, wide: WideModel) {
     BackHandler(enabled = wide.isModalOpen) { if (wide.isSettingsOpen) wide.closeSettings(calendars) else wide.requestClosePopover() }
     SimplifyTheme(showsPatterns = wide.showsPatterns) {
         CompositionLocalProvider(LocalEventAnchors provides anchors) {
-            Box(Modifier.fillMaxSize().background(Ink.colors.paper)) {
+            Box(Modifier.fillMaxSize().background(Ink.colors.paper).wideKeys(app, wide)) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     MainTopBar(app, wide)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
