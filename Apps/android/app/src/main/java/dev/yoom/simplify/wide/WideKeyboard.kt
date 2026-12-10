@@ -1,7 +1,9 @@
 package dev.yoom.simplify.wide
 
 import androidx.compose.foundation.focusable
+import android.view.ViewTreeObserver
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,6 +24,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalView
 import dev.yoom.simplify.core.design.WideKeys
 import dev.yoom.simplify.core.design.WideKeys.Command
 import dev.yoom.simplify.phone.PhoneApp
@@ -44,12 +47,25 @@ import dev.yoom.simplify.wide.settings.closeSettings
 fun Modifier.wideKeys(app: PhoneApp, wide: WideModel): Modifier {
     val requester = remember { FocusRequester() }
     var isFocused by remember { mutableStateOf(false) }
+    var hasFocus by remember { mutableStateOf(false) }
     var lost by remember { mutableIntStateOf(0) }
-    LaunchedEffect(lost) { runCatching { requester.requestFocus() } }
+    val view = LocalView.current
+    // Not from the memo's own text view (an Android view inside, outside Compose's focus): it keeps the keys.
+    fun reclaim() {
+        if (!hasFocus && view.findFocus().let { it == null || it === view }) runCatching { requester.requestFocus() }
+    }
+    LaunchedEffect(lost) { reclaim() }
+    // The memo's text view letting go does not reach Compose's focus, so listen to the window's.
+    DisposableEffect(view) {
+        val listener = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ -> view.post { reclaim() } }
+        view.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
+        onDispose { view.viewTreeObserver.removeOnGlobalFocusChangeListener(listener) }
+    }
     return onKeyEvent { event -> event.type == KeyEventType.KeyDown && wide.handleKey(event, app, typing = !isFocused) }
         .focusRequester(requester)
         .onFocusChanged {
             isFocused = it.isFocused
+            hasFocus = it.hasFocus
             if (!it.hasFocus) lost++
         }
         .focusable()
