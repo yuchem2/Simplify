@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -32,6 +33,12 @@ fun ScreenRoot(app: PhoneApp) {
             app.showsWide = toWide
         }
         if (toWide) MainView(app, app.wide) else PhoneRoot(app)
+        // Swift's `onOpenURL`: the screen shown takes the link.
+        LaunchedEffect(app.link) {
+            val url = app.link ?: return@LaunchedEffect
+            app.link = null
+            if (app.showsWide) app.wide.open(url, app.memos) else app.model.open(url)
+        }
     }
 }
 

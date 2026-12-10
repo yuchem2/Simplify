@@ -1,6 +1,19 @@
 package dev.yoom.simplify.core.widget
 
+import dev.yoom.simplify.core.calendar.CalendarCache
+import dev.yoom.simplify.core.calendar.CalendarCacheStore
+import dev.yoom.simplify.core.calendar.CalendarKey
+import dev.yoom.simplify.core.calendar.CalendarProviderKind
+import dev.yoom.simplify.core.calendar.CalendarStyle
+import dev.yoom.simplify.core.calendar.CalendarStyles
 import dev.yoom.simplify.core.calendar.DayKey
+import dev.yoom.simplify.core.calendar.OccurrenceBuilder
+import dev.yoom.simplify.core.calendar.PendingOverlay
+import dev.yoom.simplify.core.calendar.PendingWrite
+import dev.yoom.simplify.core.period.Period
+import dev.yoom.simplify.core.period.PeriodScope
+import dev.yoom.simplify.core.store.DiaryStore
+import dev.yoom.simplify.core.store.Todos
 import dev.yoom.simplify.core.period.DateInterval
 import dev.yoom.simplify.core.period.MonthGrid
 import dev.yoom.simplify.core.period.SimplifyCalendar
@@ -35,8 +48,50 @@ data class WidgetData(
     companion object
 }
 
-/** The store-free parts of Swift's `WidgetStore`. */
+/** Swift's `WidgetStore`: what the widgets read from the app's stores. */
 object WidgetStore {
+    /**
+     * Today's and tomorrow's ToDos and memos, and the events around [now] as the app shows them: the cache with
+     * unsent changes on top, visible calendars only. A null store is one that would not open.
+     */
+    fun load(now: Instant, calendar: SimplifyCalendar, cache: CalendarCacheStore?, diary: DiaryStore?,
+             pending: List<PendingWrite>, defaults: Defaults): WidgetData {
+        val days = (0..1L).map { calendar.addDays(now, it) }
+        val todos = diary?.let { store ->
+            days.associate { day -> Period(day, PeriodScope.DAY, calendar).let { it.key to (runCatching { Todos.entries(it, store) }.getOrNull() ?: emptyList()) } }
+        }
+        // A store that cannot be read says so, rather than showing an empty memo.
+        val memos = diary?.let { store ->
+            days.associate { day -> DayKey.key(day, calendar) to (WidgetMemo.load(day, calendar, store) ?: return@let null) }
+        }
+        val patterns = SharedSettings.showsPatterns(defaults)
+        cache ?: return WidgetData(WidgetData.State.UNAVAILABLE, todos = todos, showsPatterns = patterns, memos = memos)
+        return runCatching {
+            val accounts = cache.accounts()
+            if (accounts.isEmpty()) return WidgetData(WidgetData.State.NO_ACCOUNTS, todos = todos, showsPatterns = patterns, memos = memos)
+            val reminderAccounts = accounts.filter { it.provider == CalendarProviderKind.REMINDERS }.map { it.id }.toSet()
+            val sources = cache.sources()
+            val visible = sources.filter { it.isVisible }.map { it.id }.toSet()
+            val styles = CalendarStyles.all(defaults)
+            val keys = CalendarKey.keys(sources, accounts)
+            val calendars = sources.reversed().associate {
+                it.id to WidgetCalendar((CalendarStyles.style(it.id, keys[it.id], styles) ?: CalendarStyle()).look(it.palette, it.isHoliday),
+                    isReminderList = it.accountID in reminderAccounts, isHoliday = it.isHoliday, name = it.name)
+            }
+            val waiting = pending.filter { it.isWaiting || it.isSent }
+            val snapshots = PendingOverlay.apply(waiting, CalendarCache.visibleSnapshots(cache), calendar)
+                .filter { it.sourceID in visible && (SharedSettings.showsCompletedReminders(defaults) || !it.isCompleted) }
+            val occurrences = OccurrenceBuilder.occurrences(snapshots, range(now, calendar), calendar)
+            WidgetData(WidgetData.State.READY, WidgetContent.events(occurrences, calendars), todos, patterns, memos)
+        }.getOrElse { WidgetData(WidgetData.State.UNAVAILABLE, todos = todos, showsPatterns = patterns, memos = memos) }
+    }
+
+    /** A widget's checkbox: ticks or unticks the ToDo, and leaves a note for the app to read the store again. */
+    fun setTodo(id: java.util.UUID, done: Boolean, store: DiaryStore, defaults: Defaults) {
+        Todos.setDone(id, done, store)
+        SharedSettings.markDiaryChanged(defaults)
+    }
+
     /** How far ahead the lists look for the next days with events. */
     const val COMING_DAYS = 7
 

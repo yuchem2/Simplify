@@ -24,9 +24,20 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent.hasExtra("SIMPLIFY_SAMPLE")) {
             (application as SimplifyApplication).sampleShot = intent.getStringExtra("SIMPLIFY_SHOT") ?: "month"
         }
+        if (savedInstanceState == null) takeLink(intent)
         enableEdgeToEdge()
         // The Mac screen from WIDE_MIN_WIDTH (the Fold unfolded in landscape), the phone's below it.
         setContent { ScreenRoot(phone) }
+    }
+
+    /** A widget or another app opened `simplify://…` with the app already running (`singleTask`). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeLink(intent)
+    }
+
+    private fun takeLink(intent: Intent) {
+        intent.data?.takeIf { it.scheme == "simplify" }?.let { phone.link = it.toString() }
     }
 
     // uiMode is handled here (`configChanges`): Compose follows the night mode itself; the bars' icons are set again.

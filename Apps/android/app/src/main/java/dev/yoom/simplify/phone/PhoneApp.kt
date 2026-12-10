@@ -1,5 +1,8 @@
 package dev.yoom.simplify.phone
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.yoom.simplify.data.AppServices
 import dev.yoom.simplify.phone.calendar.CalendarController
 import dev.yoom.simplify.phone.memo.PhoneMemos
@@ -26,6 +29,9 @@ class PhoneApp(val services: AppServices, now: Instant = Instant.now()) {
 
     /** The wide screen was the last one shown ([dev.yoom.simplify.wide.ScreenRoot]); here, so a recreated activity does not hand over again. */
     var showsWide = false
+
+    /** A `simplify://…` link (a widget's) waiting for the screen to know whether it is wide ([dev.yoom.simplify.wide.ScreenRoot]). */
+    var link by mutableStateOf<String?>(null)
 
     /** The activity is in front (between [resumed] and [paused]). */
     var isResumed = false

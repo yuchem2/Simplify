@@ -6,6 +6,13 @@ import dev.yoom.simplify.core.store.MemoAttachments
 import dev.yoom.simplify.core.store.MemoChips
 import dev.yoom.simplify.core.store.MemoTimeline
 import dev.yoom.simplify.core.store.TextRange
+import dev.yoom.simplify.core.period.Period
+import dev.yoom.simplify.core.period.PeriodScope
+import dev.yoom.simplify.core.period.SimplifyCalendar
+import dev.yoom.simplify.core.store.DiaryStore
+import dev.yoom.simplify.core.store.MemoText
+import dev.yoom.simplify.core.store.Memos
+import java.time.Instant
 import java.util.UUID
 
 /** Today's memo as the phone's 오늘 메모 widget reads it: the period's first memo, its name, and its first lines in plain words. */
@@ -35,6 +42,15 @@ data class WidgetMemo(
     companion object {
         /** The tab name of a day's one memo without a name of its own. */
         const val DAY_NAME = "하루"
+
+        /** The day's first memo (`Memos.notes` order), or null when the store cannot be read. A day without one reads as an empty `하루`. */
+        fun load(day: Instant, calendar: SimplifyCalendar, store: DiaryStore, limit: Int = 5): WidgetMemo? {
+            val notes = runCatching { Memos.notes(Period(day, PeriodScope.DAY, calendar), store) }.getOrNull() ?: return null
+            val note = notes.firstOrNull() ?: return WidgetMemo(null, DAY_NAME, emptyList(), 0)
+            val names = Memos.names(notes.map { it.title })
+            val (lines, more) = lines(MemoText.decodeIfReadable(note.body) ?: AttributedText(""), limit)
+            return WidgetMemo(note.id, if (note.title.isEmpty()) DAY_NAME else names[0], lines, more)
+        }
 
         /**
          * The memo's lines with words, the first [limit] kept. Rules and empty lines are left out; attachments
