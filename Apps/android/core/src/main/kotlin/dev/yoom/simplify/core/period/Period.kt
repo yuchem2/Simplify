@@ -146,3 +146,10 @@ class MonthGrid(month: Instant, calendar: SimplifyCalendar) {
 
     fun isInMonth(day: Instant): Boolean = month.contains(day)
 }
+
+/** Whole weeks from the week of 1 January to the week of 31 December of [year] (Swift's `AppModel.yearDays`). */
+fun SimplifyCalendar.yearDays(year: Int): List<Instant> {
+    val first = weekStart(LocalDate.of(year, 1, 1))
+    val last = weekStart(LocalDate.of(year, 12, 31)).plusDays(6)
+    return generateSequence(first) { it.plusDays(1) }.takeWhile { it <= last }.map(::startOfDay).toList()
+}
