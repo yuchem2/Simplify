@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -169,17 +171,18 @@ fun Glyph(kind: GlyphKind, color: Color, size: Dp = 12.dp, weight: Dp = Metrics.
 data class StripItem(val id: String, val start: Int, val end: Int, val look: CalendarLook)
 
 /**
- * The day strip (Swift's `DayStrip` without its hour labels): 9 to 24 o'clock on one line, events as blocks in
- * their calendar's tint with an ink edge and a stripe of their colour, and an ink line at [now].
+ * The day strip (Swift's `DayStrip`): 9 to 24 o'clock on one line, events as blocks in their calendar's tint with an
+ * ink edge and a stripe of their colour, and an ink line at [now]; with [labels], every third hour's name under it.
  */
 @Composable
-fun DayStrip(items: List<StripItem>, now: Int?, modifier: Modifier = Modifier, height: Dp = 16.dp) {
+fun DayStrip(items: List<StripItem>, now: Int?, modifier: Modifier = Modifier, height: Dp = 16.dp, labels: Boolean = false) {
     val c = Ink.colors
     val first = 9 * 60f
     val last = 24 * 60f
     val shown = items.filter { it.end > first && it.start < last }
     // Clipped as SwiftUI's Canvas is: in the week's 16 dp strip the 18 dp blocks lose their top and bottom edge, as on iOS.
-    Canvas(modifier.fillMaxWidth().height(height).clipToBounds().semantics { contentDescription = "9시부터 24시까지 일정 ${shown.size}개" }) {
+    Column(modifier.semantics(mergeDescendants = true) { contentDescription = "9시부터 24시까지 일정 ${shown.size}개" }) {
+    Canvas(Modifier.fillMaxWidth().height(height).clipToBounds()) {
         fun x(minutes: Int) = (minutes - first) / (last - first) * size.width
         val mid = size.height / 2
         val unit = 1.dp.toPx()
@@ -193,6 +196,20 @@ fun DayStrip(items: List<StripItem>, now: Int?, modifier: Modifier = Modifier, h
             drawRect(item.look.ink(c), Offset(left, mid - 9 * unit), Size(3 * unit, 18 * unit))
         }
         if (now != null && now >= first && now <= last) drawRect(c.now, Offset(x(now) - unit, 0f), Size(2 * unit, size.height))
+    }
+    if (labels) {
+        // Each label centred on its hour; the two ends hug the edges.
+        Layout({ for (hour in 9..24 step 3) Text("${hour}시", style = TextStyleToken.meta.style, color = c.inkSoft, maxLines = 1) },
+            Modifier.fillMaxWidth().padding(top = Metrics.spaceXs).height(TextStyleToken.meta.lineHeight.dp)) { measurables, constraints ->
+            val placeables = measurables.map { it.measure(Constraints()) }
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placeables.forEachIndexed { i, p ->
+                    val center = i / 5f * constraints.maxWidth
+                    p.place((center - p.width / 2f).toInt().coerceIn(0, constraints.maxWidth - p.width), (constraints.maxHeight - p.height) / 2)
+                }
+            }
+        }
+    }
     }
 }
 

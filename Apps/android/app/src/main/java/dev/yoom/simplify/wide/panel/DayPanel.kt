@@ -302,7 +302,7 @@ private fun PanelDayStrip(calendars: CalendarController, day: Instant, isToday: 
         val end = if (calendar.date(occurrence.end) == calendar.date(day)) minutes(occurrence.end) else 24 * 60
         StripItem(occurrence.id, start, max(end, start + 15), source?.look ?: dev.yoom.simplify.core.calendar.CalendarLook(dev.yoom.simplify.core.design.Palette.GREY))
     }
-    DayStrip(items, now?.let(::minutes), height = 18.dp)
+    DayStrip(items, now?.let(::minutes), height = 34.dp, labels = true)
 }
 
 // Events
