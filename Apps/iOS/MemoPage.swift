@@ -155,6 +155,10 @@ struct MemoBox: View {
                 NoticeBar(notice, tone: .info, action: (label: "닫기", perform: { memos.notice = nil }))
                     .padding(.horizontal, Metrics.spaceL).padding(.bottom, Metrics.spaceS)
             }
+            if showsTabs, !showsEditor,
+               memos.tabs(for: period).contains(where: { $0.id != nil && $0.name != PhoneMemos.periodName(period.scope) }) {
+                LongPressHint("hint.memoTabLongPress", "메모 탭을 길게 누르면 이름 바꾸기·옮기기·지우기를 할 수 있어요.")
+            }
         }
         .onChange(of: showsEditor) { _, on in
             onEditing(on)

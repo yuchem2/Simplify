@@ -36,6 +36,9 @@ struct TodoPage: View {
             .environment(\.defaultMinListRowHeight, 40)
             .scrollDismissesKeyboard(.immediately)
             .stepSwipe { model.step(by: $0, scope: .day) }
+            if [PeriodScope.day, .week, .month].contains(where: { !todos.entries(for: period($0)).isEmpty }) {
+                LongPressHint("hint.todoLongPress", "할 일을 길게 누르면 이름·색·넘기기를 고칠 수 있어요.")
+            }
         }
         .coordinateSpace(.named(Self.space))
         // A link that takes the page away keeps a name being typed.
