@@ -27,10 +27,15 @@ class PhoneApp(val services: AppServices) {
     /** The app came to the front. */
     fun resumed() {
         isResumed = true
-        model.refreshToday()
+        clockChanged()
         memos.resumed()
         calendars.resumed()
         sync.resumed()
+    }
+
+    /** The minute, the day or the time zone moved on: a new zone rebuilds the calendar, a new day moves today. */
+    fun clockChanged() {
+        if (model.calendar.zone != java.time.ZoneId.systemDefault()) model.rebuildCalendar() else model.refreshToday()
     }
 
     /** The app went behind: whatever waits is written now. */

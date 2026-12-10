@@ -69,6 +69,8 @@ class DiarySync(val store: SyncStore, private val diary: DiaryStore, private val
                 if (merged.snapshot.withoutHistory != local.withoutHistory) applied = SyncRecords.apply(merged.snapshot, diary, defaults)
                 merged
             }
+            // Left meanwhile: this store's histories must not land on the next one's (`forget` already ran).
+            if (isRetired) return@withLock null
             // After the store commits: a crash in between only leaves a history shorter than it could be.
             setHistory(defaults, historyOf(merged.snapshot))
             setTaken(defaults, merged.taken)

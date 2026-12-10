@@ -45,6 +45,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -350,6 +351,19 @@ class PhoneMemos(private val app: PhoneApp) {
     }
 
     /** Writes the open memo's typing to the store now (before a sync pass, leaving the tab, going behind). */
+    /**
+     * Before a sync pass: saves the typing unless a letter is being composed, which a save would cut short
+     * (iOS puts the pass off then too). False means the pass should wait.
+     */
+    fun flushUnlessComposing(): Boolean {
+        if (isComposing?.invoke() == true) {
+            scheduleSave()
+            return false
+        }
+        flush()
+        return true
+    }
+
     fun flush() {
         beginChange()
         stopSaveTimer()
@@ -961,40 +975,49 @@ class PhoneMemos(private val app: PhoneApp) {
         val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", Locale.KOREA).format(Instant.now().atZone(ZoneId.systemDefault()))
         var tooLarge = false
         var failed = false
-        val refs = io {
-            uris.mapNotNull { uri ->
-                try {
-                    val resolver = context.contentResolver
-                    val size = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else null }
-                    if (size != null && size > MemoAttachments.LIMIT) throw AttachmentStore.AttachmentException(AttachmentStore.Failure.TOO_LARGE)
-                    val name = if (pictures) {
-                        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(resolver.getType(uri)) ?: "jpg"
-                        "이미지 $stamp.$ext"
-                    } else {
-                        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-                            ?: uri.lastPathSegment ?: "file"
+        val note = noteID
+        // Off the main thread: a document in the cloud downloads as it is read.
+        app.scope.launch {
+            val refs = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    try {
+                        val resolver = context.contentResolver
+                        val size = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) it.getLong(0) else null }
+                        if (size != null && size > MemoAttachments.LIMIT) throw AttachmentStore.AttachmentException(AttachmentStore.Failure.TOO_LARGE)
+                        val name = if (pictures) {
+                            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(resolver.getType(uri)) ?: "jpg"
+                            "이미지 $stamp.$ext"
+                        } else {
+                            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                                ?: uri.lastPathSegment ?: "file"
+                        }
+                        // Read no further than the limit: a size the provider would not tell may be a long video.
+                        val data = resolver.openInputStream(uri)?.use { it.readNBytes(MemoAttachments.LIMIT.toInt() + 1) }
+                            ?: throw AttachmentStore.AttachmentException(AttachmentStore.Failure.UNREADABLE)
+                        if (data.size > MemoAttachments.LIMIT) throw AttachmentStore.AttachmentException(AttachmentStore.Failure.TOO_LARGE)
+                        attachmentStore.add(data, name)
+                    } catch (e: AttachmentStore.AttachmentException) {
+                        if (e.failure == AttachmentStore.Failure.TOO_LARGE) tooLarge = true else failed = true
+                        null
+                    } catch (e: Exception) {
+                        failed = true
+                        null
                     }
-                    val data = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw AttachmentStore.AttachmentException(AttachmentStore.Failure.UNREADABLE)
-                    attachmentStore.add(data, name)
-                } catch (e: AttachmentStore.AttachmentException) {
-                    if (e.failure == AttachmentStore.Failure.TOO_LARGE) tooLarge = true else failed = true
-                    null
-                } catch (e: Exception) {
-                    failed = true
-                    null
                 }
             }
-        }
-        if (refs.isNotEmpty()) {
-            val caret = Letters.letterCount(text.string, minOf(selection.start, text.length))
-            edit(unlocked = true) { text ->
-                val made = MemoAttachments.insertion(refs, text, caret)
-                text.insert(Letters.offset(text.string, made.at), made.piece)
-                val after = Letters.offset(text.string, made.caret)
-                selection = TextRange(after, after)
+            // Another memo opened meanwhile: the files stay unused and the sweep clears them.
+            if (refs.isNotEmpty() && noteID == note && canEdit) {
+                beginChange()
+                val caret = Letters.letterCount(text.string, minOf(selection.start, text.length))
+                edit(unlocked = true) { text ->
+                    val made = MemoAttachments.insertion(refs, text, caret)
+                    text.insert(Letters.offset(text.string, made.at), made.piece)
+                    val after = Letters.offset(text.string, made.caret)
+                    selection = TextRange(after, after)
+                }
             }
+            if (tooLarge) notice = MemoAttachments.LIMIT_MESSAGE else if (failed) notice = "붙이지 못한 파일이 있어요."
         }
-        if (tooLarge) notice = MemoAttachments.LIMIT_MESSAGE else if (failed) notice = "붙이지 못한 파일이 있어요."
     }
 
     /** 첨부 지우기 on [card]: its letter goes, with its line when nothing else is on it; the file once no memo uses it. */

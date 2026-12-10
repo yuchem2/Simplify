@@ -33,6 +33,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * after each change here, and every five minutes while the app is in front. Compose state, main thread.
  */
 class PhoneSync(private val app: PhoneApp) {
+    /** Account work outlives the sheet or tab that started it: leaving mid-way must not strand it. */
+    val work: kotlinx.coroutines.CoroutineScope get() = app.scope
+
     enum class Problem(val message: String) {
         FAILED("맞추지 못했어요. 다음에 다시 해 볼게요."),
         /** Google no longer takes the Drive account's sign-in: 다시 연결. */
@@ -204,16 +207,20 @@ class PhoneSync(private val app: PhoneApp) {
         isBusy = true
         isSyncing = true
         attachmentsFull = false
-        // Letters typed a moment ago are saved first, so they take part.
-        app.memos.flush()
         try {
             // Attached files go up before the memos that use them, and come down after.
             syncAttachments(engine, uploadsOnly = pull)
             if (pull) {
                 // `took` runs on the pass's thread right after the store changed: the screen takes it in before
                 // another edit lands on the old records.
-                withContext(Dispatchers.IO) {
-                    engine.sync(force = force, took = { applied -> runBlocking(Dispatchers.Main) { take(applied) } })
+                // Letters typed a moment ago are saved first, so they take part; mid-composition the pass waits a second.
+                val prepare = { runBlocking(Dispatchers.Main) { app.memos.flushUnlessComposing() } }
+                val done = withContext(Dispatchers.IO) {
+                    engine.sync(force = force, prepare = prepare, took = { applied -> runBlocking(Dispatchers.Main) { take(applied) } })
+                }
+                if (done == null && this.engine === engine) app.scope.launch {
+                    delay(1_000)
+                    run(pull = true, force = force)
                 }
                 syncAttachments(engine)
                 if (sweepsAfterPull) {
@@ -221,6 +228,7 @@ class PhoneSync(private val app: PhoneApp) {
                     app.memos.sweepAttachments()
                 }
             } else {
+                app.memos.flushUnlessComposing()
                 withContext(Dispatchers.IO) { engine.push() }
             }
             if (this.engine === engine) {
@@ -269,7 +277,8 @@ class PhoneSync(private val app: PhoneApp) {
                 if (this@PhoneSync.engine !== engine) return@withContext null
                 AttachmentSync.pass(app.services.attachments, engine.store, referenced, uploadsOnly)
             }
-            report?.let { app.memos.attachmentsSynced(it.waiting, it.changed) }
+            // Before the others' memos are read, nothing is known to be on its way yet.
+            if (!uploadsOnly && this.engine === engine) report?.let { app.memos.attachmentsSynced(it.waiting, it.changed) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -281,7 +290,8 @@ class PhoneSync(private val app: PhoneApp) {
     /** Another device's changes are in the store: the pages read again. A pull writes nothing back, so no push follows. */
     private fun take(applied: SyncRecords.Applied) {
         if (applied.isEmpty) return
-        if (applied.notes.isNotEmpty() || applied.todosChanged) app.memos.readAfresh()
+        if (applied.notes.isNotEmpty() || applied.todosChanged) app.memos.readAfresh(applied.notes)
+        if (applied.notes.isNotEmpty()) app.memos.sweepAttachments()
         app.model.diaryChanged()
         if (applied.settings.isNotEmpty()) {
             app.model.takeSyncedSettings()

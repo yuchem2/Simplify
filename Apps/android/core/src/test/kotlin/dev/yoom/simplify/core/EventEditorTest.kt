@@ -55,6 +55,18 @@ class EventEditorTest {
         assertEquals(kst(12, 12, 11), editor.fields.end)
     }
 
+    @Test fun anAllDayEventMovedAcrossDaylightSavingEndsAtMidnight() {
+        val newYork = dev.yoom.simplify.core.period.SimplifyCalendar(zone = java.time.ZoneId.of("America/New_York"))
+        val day = { d: Int -> newYork.startOfDay(java.time.LocalDate.of(2026, 3, d)) }
+        val editor = EventEditor.new(day(6), "s", newYork, now = day(6))
+        editor.setAllDay(true)
+        editor.setEndDay(day(7))
+        // 3월 8일 is 23 hours long there; two days from the 7th still end at midnight on the 9th.
+        editor.setStartDay(day(7))
+        assertEquals(day(7), editor.fields.start)
+        assertEquals(day(9), editor.fields.end)
+    }
+
     @Test fun allDayRoundTrip() {
         val editor = EventEditor.new(kst(12, 9), "s", seoul, now = kst(12, 9, 9))
         editor.setAllDay(true)

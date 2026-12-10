@@ -1,5 +1,9 @@
 package dev.yoom.simplify
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,6 +14,11 @@ import dev.yoom.simplify.phone.PhoneRoot
 class MainActivity : ComponentActivity() {
     private val phone get() = (application as SimplifyApplication).phone
 
+    /** Midnight or a new time zone while the app is in front (iOS `NSCalendarDayChanged`, `NSSystemTimeZoneDidChange`). */
+    private val clock = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = phone.clockChanged()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -19,10 +28,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        registerReceiver(clock, IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        })
         phone.resumed()
     }
 
     override fun onPause() {
+        unregisterReceiver(clock)
         phone.paused()
         super.onPause()
     }

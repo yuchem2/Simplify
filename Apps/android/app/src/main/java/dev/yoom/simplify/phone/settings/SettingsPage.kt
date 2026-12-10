@@ -29,7 +29,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,7 +92,6 @@ fun SettingsPage(app: PhoneApp) {
     val model = app.model
     val calendars = app.calendars
     val c = Ink.colors
-    val scope = rememberCoroutineScope()
     val authorizer = rememberGoogleAuthorizer()
     // The Apple ID of the iCloud sheet: "" adds one, an address connects that one again.
     var iCloud by remember { mutableStateOf<String?>(null) }
@@ -113,7 +111,7 @@ fun SettingsPage(app: PhoneApp) {
                         // As the Mac's 다시 연결: Google signs in again to the same account, iCloud asks for a new app-specific password.
                         DrawnButton("다시 연결", {
                             when (account.provider) {
-                                CalendarProviderKind.GOOGLE -> scope.launch { calendars.addGoogleAccount(authorizer, account.email) }
+                                CalendarProviderKind.GOOGLE -> calendars.work.launch { calendars.addGoogleAccount(authorizer, account.email) }
                                 else -> { calendars.resetAddState(); iCloud = account.email }
                             }
                         }, kind = ButtonKind.Primary, enabled = calendars.addState != CalendarController.AddState.SigningIn)
@@ -187,7 +185,6 @@ private fun accountDetail(app: PhoneApp, account: CalendarController.Account): S
 private fun AddRows(app: PhoneApp, authorizer: GoogleAuthorizer, addICloud: () -> Unit) {
     val calendars = app.calendars
     val c = Ink.colors
-    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     Column {
         Box {
@@ -196,7 +193,7 @@ private fun AddRows(app: PhoneApp, authorizer: GoogleAuthorizer, addICloud: () -
             DropdownMenu(menu, { menu = false }, containerColor = c.paper) {
                 DropdownMenuItem(text = { Text("Google", style = system(15f)) }, onClick = {
                     menu = false
-                    scope.launch { calendars.addGoogleAccount(authorizer) }
+                    calendars.work.launch { calendars.addGoogleAccount(authorizer) }
                 })
                 DropdownMenuItem(text = { Text("iCloud", style = system(15f)) }, onClick = { menu = false; addICloud() })
             }
@@ -257,11 +254,10 @@ private fun NewEventCalendarMenu(calendars: CalendarController) {
 private fun SyncRows(app: PhoneApp, authorizer: GoogleAuthorizer) {
     val sync = app.sync
     val c = Ink.colors
-    val scope = rememberCoroutineScope()
     var choosing by remember { mutableStateOf(false) }
     val googleAccounts = app.calendars.accounts.filter { it.provider == CalendarProviderKind.GOOGLE }
     fun useDrive(account: Pair<String, String>?, loginHint: String? = null) {
-        scope.launch { sync.useDrive(account, authorizer, loginHint) }
+        sync.work.launch { sync.useDrive(account, authorizer, loginHint) }
     }
 
     // Not while signing in: the sign-in finishing would connect Google Drive over what was picked.
@@ -336,7 +332,6 @@ private fun SettingsRow(modifier: Modifier = Modifier, content: @Composable RowS
 private fun AccountSheet(app: PhoneApp, account: CalendarController.Account, onDismiss: () -> Unit) {
     val calendars = app.calendars
     val c = Ink.colors
-    val scope = rememberCoroutineScope()
     var confirming by remember { mutableStateOf(false) }
     // The calendar whose colours and shapes are open under it.
     var styling by remember { mutableStateOf<String?>(null) }
@@ -371,7 +366,7 @@ private fun AccountSheet(app: PhoneApp, account: CalendarController.Account, onD
         }
         if (confirming) {
             InkChoiceDialog("이 계정의 캘린더를 이 휴대폰에서 지울까요?", { confirming = false }, listOf("연결 끊기" to {
-                scope.launch { calendars.disconnect(account.id) }
+                calendars.work.launch { calendars.disconnect(account.id) }
                 close()
             }), message = "캘린더 서비스의 일정은 그대로 남아요.", danger = setOf("연결 끊기"))
         }
@@ -486,7 +481,6 @@ private fun HexColorDialog(initial: String, onDismiss: () -> Unit, apply: (Strin
 private fun ICloudSheet(app: PhoneApp, knownAppleID: String?, onDismiss: () -> Unit) {
     val calendars = app.calendars
     val c = Ink.colors
-    val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     var appleID by remember { mutableStateOf(knownAppleID ?: "") }
     var password by remember { mutableStateOf("") }
@@ -501,7 +495,7 @@ private fun ICloudSheet(app: PhoneApp, knownAppleID: String?, onDismiss: () -> U
             Spacer(Modifier.weight(1f))
             Text(if (knownAppleID == null) "iCloud 계정 추가" else "iCloud 다시 연결", style = system(15f, FontWeight.W600))
             Spacer(Modifier.weight(1f))
-            DrawnButton("연결", { scope.launch { calendars.addICloudAccount(appleID, password) } }, kind = ButtonKind.Primary,
+            DrawnButton("연결", { calendars.work.launch { calendars.addICloudAccount(appleID, password) } }, kind = ButtonKind.Primary,
                 enabled = appleID.isNotBlank() && password.isNotBlank() && calendars.addState != CalendarController.AddState.SigningIn)
         }
         // The Mac's guide (SettingsModal `iCloudForm`).
