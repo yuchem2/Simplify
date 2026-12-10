@@ -67,6 +67,9 @@ class PhoneModel(private val defaults: Defaults, now: Instant = Instant.now()) {
     /** The month folded by a swipe up. Kept while the app runs; it opens on the large grid. */
     var isMonthFolded by mutableStateOf(false)
 
+    /** 달력's event sheet: held here, so its edits outlive the page when the Fold unfolds to the wide screen and back. */
+    var eventEditor by mutableStateOf<dev.yoom.simplify.core.calendar.EventEditor?>(null)
+
     /** A memo a link asked for, opened by the memo page once it shows that period. */
     var requestedNote by mutableStateOf<UUID?>(null)
 

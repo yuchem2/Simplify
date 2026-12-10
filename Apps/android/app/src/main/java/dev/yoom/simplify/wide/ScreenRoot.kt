@@ -1,10 +1,13 @@
 package dev.yoom.simplify.wide
 
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import dev.yoom.simplify.phone.PhoneApp
 import dev.yoom.simplify.phone.PhoneRoot
 
@@ -16,13 +19,17 @@ import dev.yoom.simplify.phone.PhoneRoot
 @Composable
 fun ScreenRoot(app: PhoneApp) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val toWide = maxWidth >= WIDE_MIN_WIDTH
-        // Which screen was last shown; not state, as only a crossing hands over. The first measure of a wide
-        // screen hands over too, so it opens on the phone's day.
-        val shown = remember { BooleanArray(1) }
-        if (toWide != shown[0]) {
+        // The width inside the bars and the cutout, as SwiftUI's safe area measures it.
+        val density = LocalDensity.current
+        val direction = LocalLayoutDirection.current
+        val insets = WindowInsets.safeDrawing
+        val sides = with(density) { (insets.getLeft(density, direction) + insets.getRight(density, direction)).toDp() }
+        val toWide = maxWidth - sides >= WIDE_MIN_WIDTH
+        // Which screen was last shown, kept by the app (not state, as only a crossing hands over) so a recreated
+        // activity does not hand over again. The first measure of a wide screen hands over too, so it opens on the phone's day.
+        if (toWide != app.showsWide) {
             handOver(app, toWide)
-            shown[0] = toWide
+            app.showsWide = toWide
         }
         if (toWide) MainView(app, app.wide) else PhoneRoot(app)
     }
@@ -41,6 +48,13 @@ private fun handOver(app: PhoneApp, toWide: Boolean) {
         wide.takeSyncedSettings()
         wide.select(phone.selectedDay)
     } else {
+        // Details, or an editor with nothing changed, would come back stale after the phone's changes; an editor
+        // with changes, or one saving or deleting, stays for the wide screen's return rather than losing them.
+        wide.popover?.let { state ->
+            val editor = state.content as? dev.yoom.simplify.wide.event.EventPopoverState.Content.Editor
+            val keeps = state.isBusy || editor != null && (editor.editor.isDirty || editor.phase == dev.yoom.simplify.wide.event.EventPopoverState.Phase.Saving)
+            if (!keeps) wide.popover = null
+        }
         // What the settings box changed (the first weekday, the marks).
         phone.takeSyncedSettings()
         if (!app.services.isSample) phone.refreshToday()

@@ -120,7 +120,6 @@ import kotlin.math.floor
 fun CalendarPage(app: PhoneApp) {
     val model = app.model
     val calendars = app.calendars
-    var editor by remember { mutableStateOf<EventEditor?>(null) }
     // An event this phone cannot change, shown without the editor.
     var detail by remember { mutableStateOf<EventOccurrence?>(null) }
     val facts = rememberDiaryFacts(app)
@@ -133,12 +132,12 @@ fun CalendarPage(app: PhoneApp) {
             detail = occurrence
             return
         }
-        editor = EventEditor.editing(occurrence, event, model.calendar, ComposeCells)
+        model.eventEditor = EventEditor.editing(occurrence, event, model.calendar, ComposeCells)
     }
 
     fun newEvent() {
         val source = calendars.defaultSourceForNewEvent ?: calendars.writableSources.firstOrNull()?.second?.firstOrNull()?.id ?: return
-        editor = EventEditor.new(model.selectedDay, source, model.calendar, cells = ComposeCells)
+        model.eventEditor = EventEditor.new(model.selectedDay, source, model.calendar, cells = ComposeCells)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -154,7 +153,7 @@ fun CalendarPage(app: PhoneApp) {
     LaunchedEffect(Unit) {
         if (PhoneSample.shot == "event") { delay(1000); newEvent() }
     }
-    editor?.let { EventSheet(it, app) { editor = null } }
+    model.eventEditor?.let { EventSheet(it, app) { model.eventEditor = null } }
     detail?.let { EventDetailSheet(it, app) { detail = null } }
 }
 

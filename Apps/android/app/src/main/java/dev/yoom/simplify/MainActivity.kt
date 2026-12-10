@@ -29,6 +29,12 @@ class MainActivity : ComponentActivity() {
         setContent { ScreenRoot(phone) }
     }
 
+    // uiMode is handled here (`configChanges`): Compose follows the night mode itself; the bars' icons are set again.
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
+    }
+
     override fun onResume() {
         super.onResume()
         registerReceiver(clock, IntentFilter().apply {
