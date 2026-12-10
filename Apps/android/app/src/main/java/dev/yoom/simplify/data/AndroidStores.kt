@@ -8,8 +8,8 @@ import dev.yoom.simplify.core.caldav.CalDAVCredentials
 import dev.yoom.simplify.core.calendar.SwiftJson
 import dev.yoom.simplify.core.google.CalDAVCredentialStore
 import dev.yoom.simplify.core.widget.Defaults
-import java.security.GeneralSecurityException
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -56,11 +56,12 @@ class KeystoreCredentialStore(context: Context) : CalDAVCredentialStore {
     /** Null also for a password its key can no longer open (the key was lost): the account then connects again. */
     override fun load(accountID: String): CalDAVCredentials? {
         val sealed = prefs.getString(accountID, null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return null
+        val cipher = Cipher.getInstance(TRANSFORM)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV))
+        // Only a seal this key cannot open means the old key is gone; a Keystore hiccup above just throws.
         val json = try {
-            val cipher = Cipher.getInstance(TRANSFORM)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV))
             cipher.doFinal(sealed, IV, sealed.size - IV).toString(Charsets.UTF_8)
-        } catch (_: GeneralSecurityException) {
+        } catch (_: AEADBadTagException) {
             delete(accountID)
             return null
         }

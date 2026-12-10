@@ -24,7 +24,8 @@ import java.util.UUID
  * Swift runs a pass on the main actor, so no edit lands between reading the store and writing the merge back.
  * Here passes run off the main thread, one at a time ([passes]), and the read-merge-write is one
  * [DiaryStore.transaction], which holds back the screen's own writes until it is done. [prepare] and [took]
- * run on the pass's thread: the app moves to the main thread itself.
+ * run on the pass's thread: the app moves to the main thread itself, and neither may call [sync] or [push]
+ * (the lock is not reentrant).
  */
 class DiarySync(val store: SyncStore, private val diary: DiaryStore, private val defaults: Defaults) {
     val deviceID: String = deviceID(defaults)
@@ -61,15 +62,16 @@ class DiarySync(val store: SyncStore, private val diary: DiaryStore, private val
         var applied = SyncRecords.Applied()
         if (found != null) {
             if (!prepare() || isRetired) return@withLock null
-            diary.transaction {
+            val merged = diary.transaction {
                 val local = local()
                 val merged = takeIn(local, deviceID, found.files, taken(defaults), now)
                 // Histories alone are not worth a pass over the store.
                 if (merged.snapshot.withoutHistory != local.withoutHistory) applied = SyncRecords.apply(merged.snapshot, diary, defaults)
-                // After the store: a crash in between only leaves a history shorter than it could be.
-                setHistory(defaults, historyOf(merged.snapshot))
-                setTaken(defaults, merged.taken)
+                merged
             }
+            // After the store commits: a crash in between only leaves a history shorter than it could be.
+            setHistory(defaults, historyOf(merged.snapshot))
+            setTaken(defaults, merged.taken)
             lastSeen = found.fingerprint
             if (!applied.isEmpty) took(applied)
         }

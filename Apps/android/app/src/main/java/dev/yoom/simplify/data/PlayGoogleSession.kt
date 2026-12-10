@@ -63,14 +63,23 @@ class PlayGoogleSession(context: Context, private val email: String, private val
         Tasks.await(task, 30, TimeUnit.SECONDS)
     } catch (_: TimeoutException) {
         throw CalendarSyncError.Offline
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw CalendarSyncError.Offline
     } catch (e: ExecutionException) {
         val cause = e.cause
         throw when {
             cause is IOException -> CalendarSyncError.Offline
             cause !is ApiException -> CalendarSyncError.InvalidResponse
-            cause.statusCode == CommonStatusCodes.NETWORK_ERROR || cause.statusCode == CommonStatusCodes.TIMEOUT -> CalendarSyncError.Offline
+            cause.statusCode in PASSING -> CalendarSyncError.Offline
             cause.statusCode == CommonStatusCodes.SIGN_IN_REQUIRED || cause.statusCode == CommonStatusCodes.RESOLUTION_REQUIRED -> CalendarSyncError.NeedsReauth
             else -> CalendarSyncError.Http(cause.statusCode)
         }
+    }
+
+    private companion object {
+        // Play services' own codes that pass by themselves: the pass tries again later.
+        val PASSING = setOf(CommonStatusCodes.NETWORK_ERROR, CommonStatusCodes.TIMEOUT, CommonStatusCodes.INTERRUPTED,
+            CommonStatusCodes.CANCELED, CommonStatusCodes.INTERNAL_ERROR, CommonStatusCodes.API_NOT_CONNECTED)
     }
 }
