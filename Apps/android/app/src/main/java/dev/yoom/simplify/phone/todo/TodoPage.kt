@@ -96,6 +96,7 @@ import dev.yoom.simplify.ui.InkDatePicker
 import dev.yoom.simplify.ui.Mark
 import dev.yoom.simplify.ui.Metrics
 import dev.yoom.simplify.ui.PeriodHeader
+import dev.yoom.simplify.ui.SheetClose
 import dev.yoom.simplify.ui.Spine
 import dev.yoom.simplify.ui.TextStyleToken
 import dev.yoom.simplify.ui.TodayButton
@@ -531,8 +532,8 @@ private fun SheetHead(title: String, cancel: () -> Unit, action: String, enabled
 /** A sheet on paper with square corners and the spine across its top, as the phone's sheets. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InkSheet(onDismiss: () -> Unit, skipHalf: Boolean, content: @Composable (dismiss: () -> Unit) -> Unit) {
-    dev.yoom.simplify.ui.InkSheet(onDismiss, full = skipHalf) { content(it) }
+private fun InkSheet(onDismiss: () -> Unit, skipHalf: Boolean, hasChanges: () -> Boolean, content: @Composable (dismiss: SheetClose) -> Unit) {
+    dev.yoom.simplify.ui.InkSheet(onDismiss, full = skipHalf, hasChanges) { content(it) }
 }
 
 /**
@@ -548,10 +549,10 @@ private fun TodoImportSheet(period: Period, app: PhoneApp, onDismiss: () -> Unit
     // Read once, when the sheet opens; picking does not move rows around.
     LaunchedEffect(Unit) { app.todos.candidates(period).let { (t, l) -> todos = t; lines = l } }
     fun lineKey(found: Memos.FoundLine) = "${found.note}:${found.line.line}"
-    InkSheet(onDismiss, skipHalf = false) { dismiss ->
+    InkSheet(onDismiss, skipHalf = false, hasChanges = { picked.isNotEmpty() }) { dismiss ->
         Column {
             Box(Modifier.padding(start = Metrics.spaceXl, end = Metrics.spaceXl, top = Metrics.spaceL, bottom = Metrics.spaceM)) {
-                SheetHead("할 일 가져오기", dismiss, if (picked.isEmpty()) "잇기" else "${picked.size}개 잇기", enabled = picked.isNotEmpty()) {
+                SheetHead("할 일 가져오기", dismiss.cancel, if (picked.isEmpty()) "잇기" else "${picked.size}개 잇기", enabled = picked.isNotEmpty()) {
                     app.todos.bring(todos.filter { it.id.toString() in picked }.map { it.id }, lines.filter { lineKey(it) in picked }, period)
                     dismiss()
                 }
@@ -606,12 +607,13 @@ private fun ImportRow(isOn: Boolean, title: String, detail: String, toggle: () -
 /** 넘기기 › 다른 날짜…, as on the Mac (`DayPop`): a day, then that day, its week or its month. */
 @Composable
 private fun TodoPassSheet(from: Period, model: PhoneModel, onPass: (Period) -> Unit, onDismiss: () -> Unit) {
-    var day by remember { mutableStateOf(from.calendar.startOfDay(from.firstDay.plusDays(1))) }
-    InkSheet(onDismiss, skipHalf = true) { dismiss ->
+    val first = remember { from.calendar.startOfDay(from.firstDay.plusDays(1)) }
+    var day by remember { mutableStateOf(first) }
+    InkSheet(onDismiss, skipHalf = true, hasChanges = { day != first }) { dismiss ->
         fun finish(scope: PeriodScope) { onPass(Period(day, scope, model.calendar)); dismiss() }
         Column(Modifier.padding(start = Metrics.spaceXl, end = Metrics.spaceXl, top = Metrics.spaceL, bottom = Metrics.spaceXxxl),
             verticalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
-            SheetHead("넘기기", dismiss, "${model.calendar.date(day).dayOfMonth}일로") { finish(PeriodScope.DAY) }
+            SheetHead("넘기기", dismiss.cancel, "${model.calendar.date(day).dayOfMonth}일로") { finish(PeriodScope.DAY) }
             InkDatePicker(day, { day = it }, model.calendar, today = model.today)
             Row(horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
                 DrawnButton("그 주로", { finish(PeriodScope.WEEK) })

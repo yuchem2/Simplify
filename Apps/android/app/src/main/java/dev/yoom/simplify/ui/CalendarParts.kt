@@ -23,12 +23,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -193,17 +196,29 @@ fun DayStrip(items: List<StripItem>, now: Int?, modifier: Modifier = Modifier, h
     }
 }
 
+/** What a sheet's content gets: calling it closes the sheet; [cancel] first asks to drop changes when there are some. */
+class SheetClose(private val close: () -> Unit, val cancel: () -> Unit) : () -> Unit {
+    override fun invoke() = close()
+}
+
 /**
  * A square sheet from the bottom on paper, under a spine (iOS `presentationCornerRadius(0)` with the ink line).
- * [content] gets `close`, which slides the sheet away before [onDismiss].
+ * [content] gets `close`, which slides the sheet away before [onDismiss]. While [hasChanges] says so, Back, a
+ * drag down, a tap outside and `close.cancel` ask "변경 사항을 버릴까요?" first; `close` itself (저장) never asks.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InkSheet(onDismiss: () -> Unit, full: Boolean = true, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+fun InkSheet(onDismiss: () -> Unit, full: Boolean = true, hasChanges: () -> Boolean = { false }, content: @Composable ColumnScope.(close: SheetClose) -> Unit) {
     val c = Ink.colors
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = full)
+    val changed by rememberUpdatedState(hasChanges)
+    var asking by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = full, confirmValueChange = {
+        if (it == SheetValue.Hidden && !closing && changed()) { asking = true; false } else true
+    })
     val scope = rememberCoroutineScope()
-    val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { onDismiss() } }
+    val hide: () -> Unit = { closing = true; scope.launch { state.hide() }.invokeOnCompletion { onDismiss() } }
+    val close = SheetClose(hide) { if (changed()) asking = true else hide() }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = state, shape = RectangleShape, containerColor = c.paper, contentColor = c.ink,
         // Across the whole width, as iOS's sheets, not Material's 640 dp column.
@@ -218,6 +233,9 @@ fun InkSheet(onDismiss: () -> Unit, full: Boolean = true, content: @Composable C
     ) {
         // iOS's large sheet: up to under the status bar, whatever its rows take.
         if (full) Column(Modifier.fillMaxHeight()) { content(close) } else content(close)
+        if (asking) {
+            InkChoiceDialog("변경 사항을 버릴까요?", { asking = false }, listOf("버리기" to { close() }), danger = setOf("버리기"), cancel = "계속 쓰기")
+        }
     }
 }
 
@@ -226,7 +244,8 @@ fun InkSheet(onDismiss: () -> Unit, full: Boolean = true, content: @Composable C
  * line and 취소. [danger] marks the answers that delete.
  */
 @Composable
-fun InkChoiceDialog(title: String, onDismiss: () -> Unit, choices: List<Pair<String, () -> Unit>>, message: String? = null, danger: Set<String> = emptySet()) {
+fun InkChoiceDialog(title: String, onDismiss: () -> Unit, choices: List<Pair<String, () -> Unit>>, message: String? = null, danger: Set<String> = emptySet(),
+                    cancel: String = "취소") {
     val c = Ink.colors
     Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().background(c.paper).border(Metrics.line, c.ink)) {
@@ -234,13 +253,13 @@ fun InkChoiceDialog(title: String, onDismiss: () -> Unit, choices: List<Pair<Str
                 Text(title, style = system(15f, FontWeight.W600))
                 message?.let { Text(it, style = TextStyleToken.small.style, color = c.inkSoft) }
             }
-            (choices + ("취소" to {})).forEach { (label, act) ->
+            (choices + (cancel to {})).forEach { (label, act) ->
                 Hairline(color = c.shade)
                 Box(
                     Modifier.fillMaxWidth().height(46.dp).plainClick { onDismiss(); act() }.padding(horizontal = Metrics.spaceXl),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(label, style = system(15f, if (label == "취소") FontWeight.W600 else FontWeight.W400),
+                    Text(label, style = system(15f, if (label == cancel) FontWeight.W600 else FontWeight.W400),
                         color = if (label in danger) c.danger else c.ink)
                 }
             }

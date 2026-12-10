@@ -112,7 +112,7 @@ fun EventSheet(editor: EventEditor, app: PhoneApp, onDismiss: () -> Unit) {
     var failure by remember { mutableStateOf<String?>(null) }
     val f = editor.fields
 
-    InkSheet(onDismiss) { close ->
+    InkSheet(onDismiss, hasChanges = { editor.isDirty }) { close ->
         fun write(writeScope: CalendarController.WriteScope) {
             saving = true
             scope.launch {
@@ -150,7 +150,7 @@ fun EventSheet(editor: EventEditor, app: PhoneApp, onDismiss: () -> Unit) {
 
         Row(Modifier.fillMaxWidth().padding(start = Metrics.spaceXl, end = Metrics.spaceXl, top = Metrics.spaceS, bottom = Metrics.spaceM),
             verticalAlignment = Alignment.CenterVertically) {
-            DrawnButton("취소", close)
+            DrawnButton("취소", close.cancel)
             Spacer(Modifier.weight(1f))
             Text(if (editor.isNew) "새 일정" else "일정 고치기", style = system(15f, FontWeight.W600))
             Spacer(Modifier.weight(1f))
@@ -198,12 +198,16 @@ fun EventSheet(editor: EventEditor, app: PhoneApp, onDismiss: () -> Unit) {
             failure?.let { NoticeBar(it, Modifier.padding(Metrics.spaceXl)) }
             if (!editor.isNew) {
                 Box(Modifier.fillMaxWidth().padding(top = Metrics.spaceXxl), contentAlignment = Alignment.Center) {
-                    DrawnButton("일정 삭제", { if (editor.isRepeating) asking = Question.DELETE else delete(CalendarController.WriteScope.THIS_OCCURRENCE) },
+                    DrawnButton("일정 삭제", { asking = Question.DELETE },
                         kind = ButtonKind.DangerText)
                 }
             }
         }
-        asking?.let { question ->
+        if (asking == Question.DELETE && !editor.isRepeating) {
+            val occurrence = editor.occurrence
+            InkChoiceDialog("이 일정을 지울까요?", { asking = null }, listOf("지우기" to { delete(CalendarController.WriteScope.THIS_OCCURRENCE) }),
+                message = occurrence?.let { "${it.title} · ${EventText.`when`(it, isReminder = false, calendar = calendar)}" }, danger = setOf("지우기"))
+        } else asking?.let { question ->
             fun answer(writeScope: CalendarController.WriteScope) = if (question == Question.SAVE) write(writeScope) else delete(writeScope)
             InkChoiceDialog("반복 일정이에요", { asking = null }, listOf(
                 "이 일정만" to { answer(CalendarController.WriteScope.THIS_OCCURRENCE) },

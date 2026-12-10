@@ -469,13 +469,13 @@ private fun ICloudSheet(app: PhoneApp, knownAppleID: String?, onDismiss: () -> U
     var appleID by remember { mutableStateOf(knownAppleID ?: "") }
     var password by remember { mutableStateOf("") }
     val adding = calendars.addingKind == CalendarProviderKind.ICLOUD
-    InkSheet(onDismiss) { close ->
+    InkSheet(onDismiss, hasChanges = { appleID != (knownAppleID ?: "") || password.isNotEmpty() }) { close ->
         LaunchedEffect(calendars.addState) {
             if (adding && calendars.addState is CalendarController.AddState.Done) close()
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = Metrics.spaceXl).padding(top = Metrics.spaceS, bottom = Metrics.spaceM),
             verticalAlignment = Alignment.CenterVertically) {
-            DrawnButton("취소", close)
+            DrawnButton("취소", close.cancel)
             Spacer(Modifier.weight(1f))
             Text(if (knownAppleID == null) "iCloud 계정 추가" else "iCloud 다시 연결", style = system(15f, FontWeight.W600))
             Spacer(Modifier.weight(1f))
