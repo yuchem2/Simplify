@@ -72,12 +72,7 @@ fun SettingsModal(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier)
     val calendars = app.calendars
     var page by remember { mutableStateOf(if (PhoneSample.shot == "wide-general") Page.GENERAL else Page.ACCOUNTS) }
     val signingIn = calendars.addState == CalendarController.AddState.SigningIn
-    fun close() {
-        // Signing in has to finish or fail first.
-        if (signingIn) return
-        calendars.resetAddState()
-        wide.isSettingsOpen = false
-    }
+    fun close() = wide.closeSettings(calendars)
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // The whole screen dims, the top bar too.
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = Metrics.opacityScrim)).plainClick(role = null) { close() })
@@ -109,6 +104,13 @@ fun SettingsModal(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier)
             }
         }
     }
+}
+
+/** ×, the scrim, Back or Esc: closes settings, but not while signing in (it has to finish or fail first). */
+fun WideModel.closeSettings(calendars: CalendarController) {
+    if (calendars.addState == CalendarController.AddState.SigningIn) return
+    calendars.resetAddState()
+    isSettingsOpen = false
 }
 
 @Composable

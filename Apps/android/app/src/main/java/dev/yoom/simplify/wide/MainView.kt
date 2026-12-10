@@ -83,6 +83,7 @@ import dev.yoom.simplify.wide.event.newEvent
 import dev.yoom.simplify.wide.event.requestClosePopover
 import dev.yoom.simplify.wide.panel.DayPanel
 import dev.yoom.simplify.wide.settings.SettingsModal
+import dev.yoom.simplify.wide.settings.closeSettings
 import kotlin.math.ceil
 
 /** The calendar's narrowest: seven of the smallest day cells with the sheet's padding (488 dp). */
@@ -106,7 +107,7 @@ fun MainView(app: PhoneApp, wide: WideModel) {
     val anchors = remember { EventAnchors() }
     // The month grid's weeks, or the whole year in the year view.
     LaunchedEffect(wide.shownRange) { calendars.show(wide.shownDays, wide.calendar) }
-    BackHandler(enabled = wide.isModalOpen) { if (wide.isSettingsOpen) wide.isSettingsOpen = false else wide.requestClosePopover() }
+    BackHandler(enabled = wide.isModalOpen) { if (wide.isSettingsOpen) wide.closeSettings(calendars) else wide.requestClosePopover() }
     SimplifyTheme(showsPatterns = wide.showsPatterns) {
         CompositionLocalProvider(LocalEventAnchors provides anchors) {
             Box(Modifier.fillMaxSize().background(Ink.colors.paper)) {
