@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -81,6 +82,8 @@ import dev.yoom.simplify.ui.display
 import dev.yoom.simplify.ui.ink
 import dev.yoom.simplify.ui.plainClick
 import dev.yoom.simplify.ui.chevron
+import dev.yoom.simplify.ui.TextStyleToken
+import dev.yoom.simplify.ui.style
 import dev.yoom.simplify.ui.system
 import kotlinx.coroutines.launch
 
@@ -516,16 +519,20 @@ private fun ICloudSheet(app: PhoneApp, knownAppleID: String?, onDismiss: () -> U
 private fun BoxField(value: String, onChange: (String) -> Unit, prompt: String, label: String, enabled: Boolean = true, secret: Boolean = false,
                      keyboard: KeyboardType = KeyboardType.Text) {
     val c = Ink.colors
-    BasicTextField(
-        value, onChange, Modifier.fillMaxWidth().border(Metrics.line, c.ink).padding(Metrics.spaceM).semantics { contentDescription = label },
-        enabled = enabled, singleLine = true, textStyle = system(15f).copy(color = if (enabled) c.ink else c.inkSoft), cursorBrush = SolidColor(c.ink),
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-        decorationBox = { inner ->
-            Box {
-                if (value.isEmpty()) Text(prompt, style = system(15f), color = c.inkFaint)
-                inner()
-            }
-        },
-    )
+    // The label over the box, so it stays once the field is filled; TalkBack reads it as the field's name.
+    Column(verticalArrangement = Arrangement.spacedBy(Metrics.spaceXs)) {
+        Text(label, Modifier.clearAndSetSemantics {}, style = TextStyleToken.section.style)
+        BasicTextField(
+            value, onChange, Modifier.fillMaxWidth().border(Metrics.line, c.ink).padding(Metrics.spaceM).semantics { contentDescription = label },
+            enabled = enabled, singleLine = true, textStyle = system(15f).copy(color = if (enabled) c.ink else c.inkSoft), cursorBrush = SolidColor(c.ink),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+            decorationBox = { inner ->
+                Box {
+                    if (value.isEmpty()) Text(prompt, style = system(15f), color = c.inkFaint)
+                    inner()
+                }
+            },
+        )
+    }
 }

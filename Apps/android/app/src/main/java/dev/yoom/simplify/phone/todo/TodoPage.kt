@@ -489,12 +489,12 @@ private fun AddLine(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(BOX_WIDTH), contentAlignment = Alignment.Center) {
-            Text("+", style = system(14f * GLYPH_SCALE, FontWeight.W500), color = c.inkFaint)
+            Text("+", style = system(14f * GLYPH_SCALE, FontWeight.W500), color = c.inkSoft)
         }
         Spacer(Modifier.width(GAP))
         if (isOpen) {
             Box(Modifier.weight(1f)) {
-                if (title.isEmpty()) Text("할 일 추가", style = TextStyleToken.item.style, color = c.inkFaint)
+                if (title.isEmpty()) Text("할 일 추가", style = TextStyleToken.item.style, color = c.inkSoft)
                 BasicTextField(
                     title, onTitle,
                     Modifier.fillMaxWidth().focusRequester(requester).onFocusChanged {
@@ -514,7 +514,7 @@ private fun AddLine(
             if (title.isNotEmpty()) DrawnButton("추가", add, Modifier.padding(start = Metrics.spaceM), kind = ButtonKind.Primary)
             LaunchedEffect(Unit) { requester.requestFocus(); keyboard?.show() }
         } else {
-            Text("할 일 추가", Modifier.weight(1f), style = TextStyleToken.item.style, color = c.inkFaint)
+            Text("할 일 추가", Modifier.weight(1f), style = TextStyleToken.item.style, color = c.inkSoft)
         }
     }
 }
@@ -570,7 +570,7 @@ private fun TodoImportSheet(period: Period, app: PhoneApp, onDismiss: () -> Unit
                 if (lines.isEmpty()) item { ImportEmpty("[ ] 나 TODO: 로 시작하는 줄이 없어요.") }
                 items(lines, key = ::lineKey) { found ->
                     val place = TodoNames.long(found.period, model.today).split(" · ")[0]
-                    ImportRow(lineKey(found) in picked, found.line.text, found.name?.let { "$place · $it" } ?: "$place 메모") {
+                    ImportRow(lineKey(found) in picked, found.line.title, found.name?.let { "$place · $it" } ?: "$place 메모") {
                         lineKey(found).let { if (it in picked) picked.remove(it) else picked.add(it) }
                     }
                 }
