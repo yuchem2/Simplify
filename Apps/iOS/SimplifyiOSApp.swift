@@ -28,11 +28,7 @@ struct SimplifyiOSApp: App {
             container = try! SimplifyStore.makeContainer(inMemory: true)
             isSaved = false
         }
-        var model = PhoneModel()
-        #if DEBUG && targetEnvironment(simulator)
-        // Screenshots: 오늘 is the mockup's 12월 7일, so the sample's memos and ToDos show.
-        if sample { model = PhoneModel(now: PhoneSample.today) }
-        #endif
+        let model = PhoneModel()
         // And their calendars too, so no account of the simulator's shows or is written to.
         let cache = sample ? try! SimplifyStore.makeCacheContainer(inMemory: true) : SimplifyStore.openCache()
         #if DEBUG && targetEnvironment(simulator)
@@ -65,12 +61,12 @@ struct SimplifyiOSApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
-                        #if DEBUG && targetEnvironment(simulator)
-                        if PhoneSample.isOn { break }
-                        #endif
                         model.refreshToday()
                         wide.refreshToday()
                         memos.reloadIfChangedElsewhere()
+                        #if DEBUG && targetEnvironment(simulator)
+                        if PhoneSample.isOn { break }
+                        #endif
                         calendars.appBecameActive()
                         sync.appBecameActive()
                     case .background:
