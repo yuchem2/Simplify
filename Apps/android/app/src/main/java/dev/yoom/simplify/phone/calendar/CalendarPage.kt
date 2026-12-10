@@ -404,7 +404,7 @@ private fun CellRow(calendars: CalendarController, slot: OccurrenceBuilder.Slot,
     val style = system(0f).copy(fontSize = fixedSp(titleSize), letterSpacing = (-0.2).sp,
         textDecoration = if (done) TextDecoration.LineThrough else null)
     @Composable fun title(modifier: Modifier = Modifier) =
-        Text(slot.occurrence.title, modifier, style = style, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+        Text(slot.occurrence.title, modifier, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     when {
         source?.isHoliday == true -> Box(Modifier.height(titleLine).padding(start = 5.dp), contentAlignment = Alignment.CenterStart) { title() }
         slot.occurrence.isBand -> {
