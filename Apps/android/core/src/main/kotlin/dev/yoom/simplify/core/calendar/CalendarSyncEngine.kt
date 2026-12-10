@@ -45,8 +45,7 @@ class CalendarSyncEngine(private val store: CalendarCacheStore) {
     suspend fun sync(accountID: String, provider: CalendarProvider, calendar: SimplifyCalendar) {
         try {
             val remotes = provider.calendars()
-            if (store.account(accountID) == null) return
-            updateSources(accountID, remotes)
+            if (!updateSources(accountID, remotes)) return
 
             var firstError: Exception? = null
             for (sourceID in store.sources(accountID).map { it.id }) {
@@ -74,7 +73,9 @@ class CalendarSyncEngine(private val store: CalendarCacheStore) {
 
     // Calendars
 
-    private fun updateSources(accountID: String, remotes: List<RemoteCalendar>) = store.transaction {
+    /** False when the account was removed while its calendars were being fetched: nothing is written for it. */
+    private fun updateSources(accountID: String, remotes: List<RemoteCalendar>): Boolean = store.transaction {
+        if (store.account(accountID) == null) return@transaction false
         val existing = store.sources(accountID).associateBy { it.remoteID }.toMutableMap()
         for ((index, remote) in remotes.withIndex()) {
             val old = existing.remove(remote.id)
@@ -94,6 +95,7 @@ class CalendarSyncEngine(private val store: CalendarCacheStore) {
             store.deleteEvents(gone.id)
             store.deleteSource(gone.id)
         }
+        true
     }
 
     // Events

@@ -9,6 +9,8 @@ import dev.yoom.simplify.core.widget.Defaults
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.util.UUID
 
@@ -19,7 +21,10 @@ import java.util.UUID
  * writes this device's files again, each only when it changed, so the next device to look finds everything
  * this one knows. A device still on format 2 keeps one file, `<its id>.json`.
  *
- * One pass at a time (Swift runs them on the main actor): the app calls [sync] and [push] one after another, off the main thread.
+ * Swift runs a pass on the main actor, so no edit lands between reading the store and writing the merge back.
+ * Here passes run off the main thread, one at a time ([passes]), and the read-merge-write is one
+ * [DiaryStore.transaction], which holds back the screen's own writes until it is done. [prepare] and [took]
+ * run on the pass's thread: the app moves to the main thread itself.
  */
 class DiarySync(val store: SyncStore, private val diary: DiaryStore, private val defaults: Defaults) {
     val deviceID: String = deviceID(defaults)
@@ -29,6 +34,7 @@ class DiarySync(val store: SyncStore, private val diary: DiaryStore, private val
     private var lastSeen: Map<String, Instant>? = null
     /** Set when the app moves to another store or stops ([retire]). */
     @Volatile private var isRetired = false
+    private val passes = Mutex()
 
     /**
      * The app moved to another store, or stopped syncing: a pass of this engine still on its way takes
@@ -50,28 +56,32 @@ class DiarySync(val store: SyncStore, private val diary: DiaryStore, private val
      * is not read again (nor [prepare] run).
      */
     suspend fun sync(now: Instant = Instant.now(), force: Boolean = false, prepare: () -> Boolean = { true },
-                     took: (SyncRecords.Applied) -> Unit = {}): SyncRecords.Applied? {
+                     took: (SyncRecords.Applied) -> Unit = {}): SyncRecords.Applied? = passes.withLock {
         val found = readOthers(store, deviceID, if (force) null else lastSeen)
         var applied = SyncRecords.Applied()
         if (found != null) {
-            if (!prepare() || isRetired) return null
-            val local = local()
-            val merged = takeIn(local, deviceID, found.files, taken(defaults), now)
-            // Histories alone are not worth a pass over the store.
-            if (merged.snapshot.withoutHistory != local.withoutHistory) applied = SyncRecords.apply(merged.snapshot, diary, defaults)
-            // After the store: a crash in between only leaves a history shorter than it could be.
-            setHistory(defaults, historyOf(merged.snapshot))
-            setTaken(defaults, merged.taken)
+            if (!prepare() || isRetired) return@withLock null
+            diary.transaction {
+                val local = local()
+                val merged = takeIn(local, deviceID, found.files, taken(defaults), now)
+                // Histories alone are not worth a pass over the store.
+                if (merged.snapshot.withoutHistory != local.withoutHistory) applied = SyncRecords.apply(merged.snapshot, diary, defaults)
+                // After the store: a crash in between only leaves a history shorter than it could be.
+                setHistory(defaults, historyOf(merged.snapshot))
+                setTaken(defaults, merged.taken)
+            }
             lastSeen = found.fingerprint
             if (!applied.isEmpty) took(applied)
         }
-        push()
+        pushNow()
         if (!isRetired) setLastSyncedAt(defaults, now)
-        return applied
+        applied
     }
 
     /** Writes this device's files that changed since the last write. */
-    suspend fun push() {
+    suspend fun push() = passes.withLock { pushNow() }
+
+    private suspend fun pushNow() {
         if (isRetired) return
         val out = filesToWrite(local(), deviceID, lastWritten) ?: return
         write(out.parts, deviceID, store)

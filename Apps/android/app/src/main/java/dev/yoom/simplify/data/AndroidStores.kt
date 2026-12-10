@@ -8,6 +8,7 @@ import dev.yoom.simplify.core.caldav.CalDAVCredentials
 import dev.yoom.simplify.core.calendar.SwiftJson
 import dev.yoom.simplify.core.google.CalDAVCredentialStore
 import dev.yoom.simplify.core.widget.Defaults
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -52,11 +53,17 @@ class PreferenceDefaults(context: Context, name: String = "defaults") : Defaults
 class KeystoreCredentialStore(context: Context) : CalDAVCredentialStore {
     private val prefs = context.getSharedPreferences("caldav", Context.MODE_PRIVATE)
 
+    /** Null also for a password its key can no longer open (the key was lost): the account then connects again. */
     override fun load(accountID: String): CalDAVCredentials? {
         val sealed = prefs.getString(accountID, null)?.let { Base64.decode(it, Base64.NO_WRAP) } ?: return null
-        val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV))
-        val json = cipher.doFinal(sealed, IV, sealed.size - IV).toString(Charsets.UTF_8)
+        val json = try {
+            val cipher = Cipher.getInstance(TRANSFORM)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV))
+            cipher.doFinal(sealed, IV, sealed.size - IV).toString(Charsets.UTF_8)
+        } catch (_: GeneralSecurityException) {
+            delete(accountID)
+            return null
+        }
         return SwiftJson.decodeFromString(CalDAVCredentials.serializer(), json)
     }
 
@@ -70,6 +77,7 @@ class KeystoreCredentialStore(context: Context) : CalDAVCredentialStore {
 
     override fun delete(accountID: String) = prefs.edit().remove(accountID).apply()
 
+    @Synchronized
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }

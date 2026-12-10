@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="Simplify">
+    <!-- No backup: the CalDAV passwords are sealed with a Keystore key that never leaves this device. -->
+    <application android:label="Simplify" android:allowBackup="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"

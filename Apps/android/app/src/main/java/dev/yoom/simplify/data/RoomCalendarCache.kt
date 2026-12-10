@@ -86,7 +86,10 @@ internal abstract class CalendarDatabase : RoomDatabase() {
     abstract fun dao(): CalendarDao
 }
 
-/** [CalendarCacheStore] in `calendar.db`. A cache only: dropping it costs one full fetch. */
+/**
+ * [CalendarCacheStore] in `calendar.db`. A schema change drops it for now (no release yet): the accounts and
+ * their calendars' choices go with the events, so the person connects again. Write a migration before a release.
+ */
 class RoomCalendarCache private constructor(private val db: CalendarDatabase) : CalendarCacheStore {
     private val dao = db.dao()
 
@@ -102,7 +105,7 @@ class RoomCalendarCache private constructor(private val db: CalendarDatabase) : 
     override fun deleteSource(id: String) = dao.deleteSource(id)
 
     override fun event(id: String) = dao.event(id)?.event()
-    // SQLite takes at most 999 values in one `IN`.
+    // Older SQLite took at most 999 values in one `IN`; batches keep well under any limit.
     override fun events(sourceIDs: Collection<String>) = sourceIDs.chunked(500).flatMap { dao.events(it) }.map { it.event() }
     override fun events(sourceID: String, resourceHref: String) = dao.events(sourceID, resourceHref).map { it.event() }
     override fun putEvent(event: EventSnapshot) = dao.put(EventRow.of(event))

@@ -18,17 +18,17 @@ import dev.yoom.simplify.core.store.TodoLink
 import java.time.Instant
 import java.util.UUID
 
-// Times are nanoseconds since 1970, so a time read from another device's file comes back exactly
-// and is written out again byte for byte. Ids are Swift's uppercase strings.
-private fun Instant.nanos(): Long = Math.addExact(Math.multiplyExact(epochSecond, 1_000_000_000L), nano.toLong())
-private fun instant(nanos: Long): Instant = Instant.ofEpochSecond(Math.floorDiv(nanos, 1_000_000_000L), Math.floorMod(nanos, 1_000_000_000L))
+// Times are kept as `Instant` text, exact to the nanosecond at any date, so a time read from another device's
+// file comes back exactly and is written out again byte for byte. Ids are Swift's uppercase strings.
+private fun Instant.nanos(): String = toString()
+private fun instant(text: String): Instant = Instant.parse(text)
 private fun UUID.key(): String = toString().uppercase()
 private fun uuid(key: String): UUID = UUID.fromString(key)
 
 @Entity(tableName = "note", indices = [Index("periodKey")])
 internal class NoteRow(
     @PrimaryKey val id: String, val scopeRaw: String, val periodKey: String, val body: ByteArray?,
-    val updatedAt: Long, val title: String, val createdAt: Long, val order: Double?,
+    val updatedAt: String, val title: String, val createdAt: String, val order: Double?,
 ) {
     fun note() = DiaryNote(uuid(id), scopeRaw, periodKey, body, instant(updatedAt), title, instant(createdAt), order)
     companion object {
@@ -39,7 +39,7 @@ internal class NoteRow(
 @Entity(tableName = "todo", indices = [Index("periodKey")])
 internal class TodoRow(
     @PrimaryKey val id: String, val title: String, val isDone: Boolean, val scopeRaw: String, val periodKey: String,
-    val order: Double, val colorLabel: String?, val sourceNoteID: String?, val createdAt: Long, val updatedAt: Long,
+    val order: Double, val colorLabel: String?, val sourceNoteID: String?, val createdAt: String, val updatedAt: String,
 ) {
     fun todo() = TodoItem(uuid(id), title, isDone, scopeRaw, periodKey, order, colorLabel, sourceNoteID?.let(::uuid), instant(createdAt), instant(updatedAt))
     companion object {
@@ -51,7 +51,7 @@ internal class TodoRow(
 @Entity(tableName = "link", indices = [Index("periodKey")])
 internal class LinkRow(
     @PrimaryKey val id: String, val todoID: String, val scopeRaw: String, val periodKey: String,
-    val order: Double, val createdAt: Long, val updatedAt: Long,
+    val order: Double, val createdAt: String, val updatedAt: String,
 ) {
     fun link() = TodoLink(uuid(id), uuid(todoID), scopeRaw, periodKey, order, instant(createdAt), instant(updatedAt))
     companion object {
@@ -60,7 +60,7 @@ internal class LinkRow(
 }
 
 @Entity(tableName = "tombstone", primaryKeys = ["kindRaw", "key"])
-internal class TombstoneRow(val kindRaw: String, val key: String, val deletedAt: Long) {
+internal class TombstoneRow(val kindRaw: String, val key: String, val deletedAt: String) {
     fun tombstone() = SyncTombstone(kindRaw, key, instant(deletedAt))
     companion object {
         fun of(t: SyncTombstone) = TombstoneRow(t.kindRaw, t.key, t.deletedAt.nanos())
