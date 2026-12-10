@@ -52,10 +52,11 @@ internal fun EventDetailView(app: PhoneApp, wide: WideModel, occurrence: EventOc
                 color = if (source?.isHoliday == true) c.holiday else c.ink)
         }
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.spaceS)) {
-            Fact(FactIcon.CLOCK, EventText.`when`(occurrence, isReminder = false, calendar = wide.calendar))
-            event?.let { EventText.repeats(it, occurrence.start, wide.calendar) }?.let { (text, end) -> Fact(FactIcon.REPEAT, text, end) }
-            source?.let { s -> Fact(FactIcon.CALENDAR, s.name, calendars.accounts.firstOrNull { it.id == s.accountID }?.provider?.label) }
-            occurrence.location?.takeIf { it.isNotEmpty() }?.let { Fact(FactIcon.PLACE, it) }
+            val body = TextStyleToken.body.style
+            Fact(FactIcon.CLOCK, EventText.`when`(occurrence, isReminder = false, calendar = wide.calendar), style = body)
+            event?.let { EventText.repeats(it, occurrence.start, wide.calendar) }?.let { (text, end) -> Fact(FactIcon.REPEAT, text, end, body) }
+            source?.let { s -> Fact(FactIcon.CALENDAR, s.name, calendars.accounts.firstOrNull { it.id == s.accountID }?.provider?.label, body) }
+            occurrence.location?.takeIf { it.isNotEmpty() }?.let { Fact(FactIcon.PLACE, it, style = body) }
         }
         event?.notes?.trim()?.takeIf { it.isNotEmpty() }?.let { notes ->
             Spacer(Modifier.fillMaxWidth().height(Metrics.line).background(c.ink))

@@ -384,14 +384,15 @@ fun EventDetailSheet(occurrence: EventOccurrence, app: PhoneApp, onDismiss: () -
 internal enum class FactIcon { CLOCK, REPEAT, CALENDAR, PLACE, LOCK }
 
 @Composable
-internal fun Fact(icon: FactIcon, text: String, soft: String? = null) {
+internal fun Fact(icon: FactIcon, text: String, soft: String? = null, style: TextStyle = system(15f)) {
     val c = Ink.colors
     Row(horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
-        Box(Modifier.width(14.dp).padding(top = 5.dp), contentAlignment = Alignment.Center) { FactGlyph(icon, c.inkSoft) }
+        // The 11 dp glyph's middle on the letters' middle.
+        Box(Modifier.width(14.dp).padding(top = ((style.lineHeight.takeIf { it.isSp }?.value ?: (style.fontSize.value * 1.33f)) / 2 - 5.5f).dp), contentAlignment = Alignment.Center) { FactGlyph(icon, c.inkSoft) }
         Text(buildAnnotatedString {
             append(text)
             soft?.let { withStyle(SpanStyle(color = c.inkSoft)) { append(" · $it") } }
-        }, style = system(15f))
+        }, style = style)
     }
 }
 
