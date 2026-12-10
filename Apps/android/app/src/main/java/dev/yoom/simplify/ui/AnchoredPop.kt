@@ -4,9 +4,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -124,7 +127,7 @@ fun ArrowPopover(
         val bounds = with(density) { Rect(0f, 0f, maxWidth.toPx(), maxHeight.toPx()) }
         val goal = target ?: Rect(Offset(bounds.width / 2, bounds.height / 3), 0f)
         val place = with(density) {
-            val height = maxOf(measured?.height?.toFloat() ?: 0f, likelyHeight.toPx())
+            val height = minOf(maxOf(measured?.height?.toFloat() ?: 0f, likelyHeight.toPx()), (maxHeight - PopoverArrow.MARGIN * 2).toPx())
             PopoverPlacement.beside(
                 goal.left.toDp().value.toDouble(), goal.top.toDp().value.toDouble(), goal.right.toDp().value.toDouble(), goal.bottom.toDp().value.toDouble(),
                 width.value.toDouble(), height.toDp().value.toDouble(), maxWidth.value.toDouble(), maxHeight.value.toDouble(),
@@ -142,12 +145,14 @@ fun ArrowPopover(
         // The arrow's own flat shadow, under the card like the card's.
         Arrow(place.arrowOnLeft, Modifier.offset(arrowX + Metrics.shadowOffset, arrowY + Metrics.shadowOffset), shadow = true)
         Box(
-            Modifier.offset { IntOffset(cardX.roundToPx(), cardY.roundToPx()) }.width(width).floatingFrame()
+            // Never taller than the layer, which ends at the keyboard (the screen's `safeDrawingPadding`): the card scrolls.
+            Modifier.offset { IntOffset(cardX.roundToPx(), cardY.roundToPx()) }.width(width)
+                .heightIn(max = (maxHeight - PopoverArrow.MARGIN * 2).coerceAtLeast(0.dp)).floatingFrame()
                 .onSizeChanged { measured = it }
                 // Swallows taps on the card's empty parts, so they do not close it.
                 .pointerInput(Unit) { detectTapGestures { } }
                 .semantics { isTraversalGroup = true },
-        ) { content() }
+        ) { Box(Modifier.verticalScroll(rememberScrollState())) { content() } }
         Arrow(place.arrowOnLeft, Modifier.offset(arrowX, arrowY), shadow = false)
     }
 }
