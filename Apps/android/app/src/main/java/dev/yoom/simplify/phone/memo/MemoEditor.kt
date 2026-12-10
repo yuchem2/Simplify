@@ -99,6 +99,13 @@ class MemoEditText(context: Context, private val memos: PhoneMemos) : EditText(c
     private val isComposing: Boolean get() = text?.let { BaseInputConnection.getComposingSpanStart(it) >= 0 } == true
 
     init {
+        // TalkBack's double tap arrives as a click, not a touch: on the reading page it starts writing, as a tap does.
+        setOnClickListener {
+            if (reading) {
+                memos.selection = TextRange(memos.text.length, memos.text.length)
+                onStartWriting()
+            }
+        }
         background = null
         includeFontPadding = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, MemoDisplay.MEMO)
@@ -347,9 +354,12 @@ class MemoEditText(context: Context, private val memos: PhoneMemos) : EditText(c
             else -> return null
         }
         return if (press(key)) {
-            blocked = true
-            // Replacing nothing with nothing may report no change: the flag must not outlive this key.
-            post { blocked = false }
+            // Only a replacement that changes the letters reports a change to swallow; otherwise the flag
+            // would drop the IME's next letters in the same batch.
+            if (typed.isNotEmpty() && dstart != dend) {
+                blocked = true
+                post { blocked = false }
+            }
             if (typed.isEmpty()) text.subSequence(dstart, dend) else ""
         } else null
     }

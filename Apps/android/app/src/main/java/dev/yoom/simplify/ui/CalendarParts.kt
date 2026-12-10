@@ -109,7 +109,7 @@ fun Modifier.tapOnly(label: String? = null, onTap: () -> Unit): Modifier = compo
                 }
             }
         }
-    }.semantics {
+    }.semantics(mergeDescendants = true) {
         role = Role.Button
         onClick(label) { current(); true }
     }

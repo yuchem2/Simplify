@@ -60,6 +60,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * `Dispatchers.IO`. Sync, add and disconnect run one after another ([queue]).
  */
 class CalendarController(private val app: PhoneApp) {
+    /** Account work outlives the sheet or tab that started it: leaving mid-way must not strand it. */
+    val work: kotlinx.coroutines.CoroutineScope get() = app.scope
+
     data class Account(
         val id: String,
         val provider: CalendarProviderKind,
@@ -298,7 +301,8 @@ class CalendarController(private val app: PhoneApp) {
             val recent = (status as? Status.UpToDate)?.last?.let { Duration.between(it, Instant.now()) < Duration.ofSeconds(30) } == true
             if (recent) delay(60_000)
             while (isActive) {
-                syncAll()
+                // Its own job: going behind stops the timer, never a round half way through sending a change.
+                app.scope.launch { syncAll() }
                 delay(60_000)
             }
         }
@@ -316,23 +320,28 @@ class CalendarController(private val app: PhoneApp) {
         // A timer tick or a return to the app while a sync is queued or running adds nothing.
         if (syncAllPending) return
         syncAllPending = true
-        serially {
-            syncAllPending = false
-            val ready = accounts.filter { it.status != CalendarAccount.Status.NEEDS_REAUTH && !isOffline }
-            if (ready.isEmpty()) {
+        // Cancelled while waiting its turn, the flag must not stay up and stop every later round.
+        try {
+            serially {
+                syncAllPending = false
+                val ready = accounts.filter { it.status != CalendarAccount.Status.NEEDS_REAUTH && !isOffline }
+                if (ready.isEmpty()) {
+                    reloadNow()
+                    return@serially
+                }
+                isSyncing = true
+                status = Status.Syncing
+                try {
+                    // Changes still waiting go out first, so this round brings them back.
+                    sendUnsentWrites()
+                    for (account in ready) sync(account.id)
+                } finally {
+                    isSyncing = false
+                }
                 reloadNow()
-                return@serially
             }
-            isSyncing = true
-            status = Status.Syncing
-            try {
-                // Changes still waiting go out first, so this round brings them back.
-                sendUnsentWrites()
-                for (account in ready) sync(account.id)
-            } finally {
-                isSyncing = false
-            }
-            reloadNow()
+        } finally {
+            syncAllPending = false
         }
     }
 

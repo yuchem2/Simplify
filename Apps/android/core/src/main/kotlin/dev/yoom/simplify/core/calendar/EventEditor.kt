@@ -201,6 +201,11 @@ class EventEditor private constructor(
 
     /** Moving the start carries the end along, so the event keeps its length. */
     fun setStart(date: Instant) {
+        // All-day events keep their count of days: across a daylight-saving change a day is 23 or 25 hours.
+        if (fields.isAllDay) {
+            fields = fields.copy(start = date, end = calendar.addDays(date, maxOf(calendar.daysBetween(fields.start, fields.end), 0).toLong()))
+            return
+        }
         val length = Duration.between(fields.start, fields.end)
         fields = fields.copy(start = date, end = date + maxOf(length, Duration.ZERO))
     }

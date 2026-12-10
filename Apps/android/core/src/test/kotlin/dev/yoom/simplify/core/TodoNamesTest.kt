@@ -54,6 +54,18 @@ class TodoNamesTest {
         assertEquals("1월", TodoNames.groupTitle(later, PeriodScope.MONTH, now, cal))
     }
 
+    @Test fun aLineChangedSinceListingIsLeftAlone() {
+        val store = MemoryDiaryStore()
+        val memo = Period(now, PeriodScope.DAY, cal)
+        val note = Memos.saveFirst(AttributedText("[ ] 우유\n[ ] 빵"), memo, store)!!
+        val lines = Memos.todoLines(cal, store)
+        // Another device wrote a line above them before 잇기.
+        Memos.save(AttributedText("새 줄\n[ ] 우유\n[ ] 빵"), note.id, store)
+        assertEquals(emptySet(), TodoImport.bring(lines.take(1), Period(now, PeriodScope.WEEK, cal), store))
+        assertEquals("새 줄\n[ ] 우유\n[ ] 빵", MemoText.decode(store.note(note.id)!!.body).string)
+        assertTrue(Todos.entries(Period(now, PeriodScope.WEEK, cal), store).isEmpty())
+    }
+
     @Test fun broughtLinesBecomeToDosAndChips() {
         val store = MemoryDiaryStore()
         val memo = Period(now, PeriodScope.DAY, cal)

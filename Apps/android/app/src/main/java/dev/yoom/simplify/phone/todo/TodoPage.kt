@@ -70,6 +70,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -336,10 +339,17 @@ private fun TodoRow(entry: TodoEntry, linked: String?, home: Period, toggle: () 
         Column(
             Modifier.fillMaxWidth()
                 .combinedClickable(remember { MutableInteractionSource() }, indication = null, onLongClick = { menuOpen = true }, onClick = {})
-                .semantics(mergeDescendants = true) { stateDescription = if (entry.isDone) "완료" else "안 함" },
+                .semantics(mergeDescendants = true) {
+                    stateDescription = if (entry.isDone) "완료" else "안 함"
+                    // The box is hidden from TalkBack; the row carries its action (iOS `accessibilityAction(named: "완료")`).
+                    customActions = listOf(
+                        CustomAccessibilityAction(if (entry.isDone) "완료 취소" else "완료") { toggle(); true },
+                        CustomAccessibilityAction("메뉴") { menuOpen = true; true },
+                    )
+                },
         ) {
             Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(BOX_WIDTH, 40.dp).plainClick(role = Role.Checkbox, onClick = toggle), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(BOX_WIDTH, 40.dp).clearAndSetSemantics {}.plainClick(role = Role.Checkbox, onClick = toggle), contentAlignment = Alignment.Center) {
                     CheckBox(entry.isDone, size = 16.dp)
                 }
                 Spacer(Modifier.width(GAP))
