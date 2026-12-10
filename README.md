@@ -98,12 +98,13 @@ Google·iCloud 캘린더의 일정을 보고 고치면서, 그날·그 주·그 
 
 ## 필요한 환경
 
-- macOS 26 이상
+- macOS 26 이상 (iPhone·iPad는 iOS 26 이상, Android는 14 이상. Android 앱은 갤럭시 폴드8을 기준으로 만들었어요)
+- Android에서 Mac·iPhone과 메모·할 일을 맞추려면 모든 기기가 Google Drive로 맞추기를 써야 해요. iCloud 캘린더는 앱 전용 암호로 연결해요
 - Google 캘린더를 쓰려면 Google 계정, iCloud 캘린더를 쓰려면 이 기기에 로그인된 iCloud와 캘린더 접근 허용
 
 ## 앞으로
 
-- iPhone·iPad 앱 다듬기 (같은 데이터와 디자인으로. iPad는 넓으면 Mac 화면을 그대로 보여 줘요)
+- iPhone·iPad·Android 앱 다듬기 (같은 데이터와 디자인으로. iPad와 펼친 폴드는 넓으면 Mac 화면을 그대로 보여 줘요)
 - 다른 사람도 쉽게 설치할 수 있는 배포판
 
 ## 개발

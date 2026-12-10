@@ -36,6 +36,7 @@ Debug 빌드에는 위젯을 넣지 않아요. 위젯이 들어 있는 개발 �
 | `Widgets` | Mac WidgetKit 확장 |
 | `WidgetsiOS` | iPhone 위젯 (홈 화면, 잠금 화면) |
 | `Packages/SimplifyKit` | 앱·위젯이 함께 쓰는 코드 |
+| `Apps/android` | Android 앱 (Kotlin, 갤럭시 폴드8 기준). `core`는 SimplifyKit을 옮긴 JVM 모듈, `app`은 Compose 화면과 Glance 위젯 |
 | `design` | 디자인 토큰(`tokens.json`)과 앱 아이콘 원본 |
 
 제품 방향과 원칙은 [PRODUCT.md](PRODUCT.md), 디자인 기준은 [DESIGN.md](DESIGN.md), 기기 사이 동기화 파일 형식은 [docs/SYNC_FORMAT.md](docs/SYNC_FORMAT.md), 휴대폰 화면·밀기 규칙·위젯·링크와 iOS ↔ Android 대응은 [docs/MOBILE_SCREENS.md](docs/MOBILE_SCREENS.md)에 있어요.
@@ -67,8 +68,27 @@ ls "$(getconf DARWIN_USER_TEMP_DIR)"snapshot-*.png
 
 바이너리를 직접 실행하면 창이 뜨지 않아 멈출 수 있어서 `open`으로 띄워요. 같은 분 안에 고치기 전·후 빌드를 차례로 돌리면 현재 시각 점 말고는 픽셀이 같아야 해요. 이 실행은 `~/Library/Preferences/dev.yoom.simplify.plist`, `dev.yoom.simplify.snapshot.plist`(샌드박스 밖, 설치된 앱은 읽지 않음)를 만들어요. 끝나면 지워요.
 
+## Android 앱
+
+Android Studio(JDK는 Studio에 든 것을 써요)와 SDK가 있어야 해요. 첫 실행 마법사로 SDK를 받으면 `Apps/android/local.properties`가 생겨요(git에 올라가지 않아요).
+
+```bash
+cd Apps/android
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+./gradlew :core:test :app:assembleDebug
+```
+
+- 휴대폰에 설치: USB 디버깅을 켜고 연결한 뒤 `scripts/install-android.sh`. Release로 빌드해 데이터를 지우지 않고 덮어 설치하고 앱을 열어요. 기기가 여럿이면 `scripts/install-android.sh <serial>`.
+- 서명: Release도 이 컴퓨터의 디버그 키(`~/.android/debug.keystore`)로 서명해요. Google 로그인(Drive·캘린더)은 Google Cloud 프로젝트의 Android OAuth 클라이언트(패키지 `dev.yoom.simplify` + 이 키의 SHA-1)로 확인하므로 코드에 클라이언트 ID가 없어요. 다른 컴퓨터에서 빌드하면 그 키의 SHA-1을 같은 프로젝트에 더해야 해요(`keytool -list -v -keystore ~/.android/debug.keystore -storepass android`). 다른 키로 서명된 앱은 덮어 설치되지 않아요.
+- 화면: 안쪽 화면 폭이 790dp 이상(폴드 펼쳐서 가로)이면 Mac 화면(`wide/`), 좁으면 휴대폰 화면(`phone/`)이에요. 기준은 [docs/MOBILE_SCREENS.md](docs/MOBILE_SCREENS.md) §7·§8.
+- 에뮬레이터: Samsung 공식 Galaxy Z Fold8 스킨으로 만든 AVD 둘, `Galaxy_Z_Fold8_Main`(펼친 화면, 가로 932×704dp)과 `Galaxy_Z_Fold8_Cover`(475×751dp).
+- 예시 데이터(Debug만): `adb shell am start -n dev.yoom.simplify/.MainActivity --es SIMPLIFY_SAMPLE 1 --es SIMPLIFY_SHOT month`. 메모리에만 두고 네트워크를 막아서 실제 계정에 쓰지 않아요(`PhoneSample.kt`의 화면 이름: month, week, memo, todo, settings, wide, wide-event, wide-settings 등). 실제로 쓰기 전에 `adb shell am force-stop dev.yoom.simplify`로 꼭 끄고 다시 열어요.
+- 링크 시험: `adb shell am start -a android.intent.action.VIEW -d 'simplify://memo/2026-12-07?scope=week'`.
+- 디자인 토큰: `scripts/gen-tokens.py`가 Swift와 함께 `app/.../ui/Tokens.kt`도 만들어요.
+
 ## 테스트
 
 ```bash
 swift test --package-path Packages/SimplifyKit
+(cd Apps/android && ./gradlew :core:test)   # Android core: Swift 테스트를 옮긴 것, 같은 Fixtures를 읽어요
 ```

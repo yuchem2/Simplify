@@ -170,7 +170,7 @@ iPhone 앱의 화면, 이동, 밀기 규칙, 상태, 위젯, 링크를 정해요
 - `scope`는 `day`(기본) / `week` / `month`. 모르는 값이면 `day`.
 - `note`는 대문자 UUID. 없거나 읽을 수 없으면 그 기간의 첫 메모.
 - 날짜가 잘못되면(2026-02-31) 링크를 무시해요.
-- 코드: `AppLink` (Kit). Android는 같은 형식을 intent filter로 받아요.
+- 코드: `AppLink` (Kit, Android `core.mobile.AppLink`). Android는 같은 형식을 intent filter(`simplify`)로 받아요. `MainActivity`는 `singleTask`라 켜 있던 앱도 새 링크를 받고(`onNewIntent`), 지금 보이는 화면(휴대폰 화면이나 Mac 화면, `ScreenRoot`)이 그 링크를 열어요.
 
 ## 6. 토큰
 
