@@ -1,7 +1,6 @@
 package dev.yoom.simplify.phone.settings
 
 import dev.yoom.simplify.phone.PhoneSample
-import android.content.pm.ApplicationInfo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,7 +38,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -54,8 +52,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import dev.yoom.simplify.CheckScreen
 import dev.yoom.simplify.core.calendar.CalendarAccount
 import dev.yoom.simplify.core.calendar.CalendarProviderKind
 import dev.yoom.simplify.core.calendar.CalendarStyle
@@ -98,8 +94,6 @@ fun SettingsPage(app: PhoneApp) {
     // The Apple ID of the iCloud sheet: "" adds one, an address connects that one again.
     var iCloud by remember { mutableStateOf<String?>(null) }
     var shownAccount by remember { mutableStateOf<String?>(null) }
-    var checking by remember { mutableStateOf(false) }
-    val debuggable = (LocalContext.current.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     Column(Modifier.fillMaxSize()) {
         PageHeader(leading = { Text("설정", Modifier.padding(vertical = Metrics.spaceXs + 1.dp), style = display(22f)) })
@@ -137,24 +131,11 @@ fun SettingsPage(app: PhoneApp) {
                 Text("기본 캘린더", Modifier.weight(1f), style = system(15f))
                 NewEventCalendarMenu(calendars)
             }
-            // shortcut: remove at A3 end — the A2 check screen, to look into or empty the Drive app folder.
-            if (debuggable) {
-                Group("개발")
-                SettingsRow(Modifier.plainClick { checking = true }) {
-                    Text("개발: A2 확인 화면", Modifier.weight(1f), style = system(15f))
-                    Text("›", style = chevron(13f), color = c.inkSoft)
-                }
-            }
         }
     }
     LaunchedEffect(Unit) { if (PhoneSample.shot == "icloud") iCloud = "" }
     iCloud?.let { known -> ICloudSheet(app, known.ifEmpty { null }) { iCloud = null } }
     shownAccount?.let { id -> calendars.accounts.firstOrNull { it.id == id }?.let { AccountSheet(app, it) { shownAccount = null } } }
-    if (checking) {
-        Dialog({ checking = false }, DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(c.paper)) { CheckScreen(app.services) }
-        }
-    }
 }
 
 @Composable
