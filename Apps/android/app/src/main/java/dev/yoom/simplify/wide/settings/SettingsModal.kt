@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.yoom.simplify.core.design.Palette
 import dev.yoom.simplify.core.design.markShape
+import dev.yoom.simplify.data.GoogleAuthorizer
 import dev.yoom.simplify.data.rememberGoogleAuthorizer
 import dev.yoom.simplify.phone.PhoneApp
 import dev.yoom.simplify.phone.PhoneSample
@@ -71,8 +72,10 @@ private enum class Page(val title: String) { ACCOUNTS("계정"), GENERAL("일반
 fun SettingsModal(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier) {
     val calendars = app.calendars
     var page by remember { mutableStateOf(if (PhoneSample.shot == "wide-general") Page.GENERAL else Page.ACCOUNTS) }
-    val signingIn = calendars.addState == CalendarController.AddState.SigningIn
-    fun close() = wide.closeSettings(calendars)
+    // One sign-in launcher for both pages: closing or turning the page mid sign-in would drop its answer.
+    val authorizer = rememberGoogleAuthorizer()
+    val signingIn = calendars.addState == CalendarController.AddState.SigningIn || app.sync.isSigningIn
+    fun close() = wide.closeSettings(app)
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // The whole screen dims, the top bar too.
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = Metrics.opacityScrim)).plainClick(role = null) { close() })
@@ -90,15 +93,15 @@ fun SettingsModal(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier)
             Box(Modifier.fillMaxWidth().height(Metrics.line).background(Ink.colors.shade))
             Row(Modifier.weight(1f)) {
                 Column(Modifier.width(184.dp).padding(Metrics.spaceL), verticalArrangement = Arrangement.spacedBy(Metrics.spaceXxs)) {
-                    Page.entries.forEach { SideItem(it.title, page == it) { page = it } }
+                    Page.entries.forEach { SideItem(it.title, page == it, enabled = !signingIn) { page = it } }
                 }
                 // The same spine as between the calendar and the panel.
                 Box(Modifier.width(Metrics.lineSpine).fillMaxHeight().background(Ink.colors.ink))
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = Metrics.spaceXxl),
                     verticalArrangement = Arrangement.spacedBy(Metrics.spaceL)) {
                     when (page) {
-                        Page.ACCOUNTS -> AccountsPage(app)
-                        Page.GENERAL -> GeneralPage(app, wide)
+                        Page.ACCOUNTS -> AccountsPage(app, authorizer)
+                        Page.GENERAL -> GeneralPage(app, wide, authorizer)
                     }
                 }
             }
@@ -107,18 +110,19 @@ fun SettingsModal(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier)
 }
 
 /** ×, the scrim, Back or Esc: closes settings, but not while signing in (it has to finish or fail first). */
-fun WideModel.closeSettings(calendars: CalendarController) {
-    if (calendars.addState == CalendarController.AddState.SigningIn) return
+fun WideModel.closeSettings(app: PhoneApp) {
+    val calendars = app.calendars
+    if (calendars.addState == CalendarController.AddState.SigningIn || app.sync.isSigningIn) return
     calendars.resetAddState()
     isSettingsOpen = false
 }
 
 @Composable
-private fun SideItem(title: String, isOn: Boolean, onClick: () -> Unit) {
+private fun SideItem(title: String, isOn: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val c = Ink.colors
     Text(
         title,
-        Modifier.fillMaxWidth().background(if (isOn) c.selection else Color.Transparent).plainClick(role = Role.Tab, onClick = onClick)
+        Modifier.fillMaxWidth().background(if (isOn) c.selection else Color.Transparent).plainClick(enabled, role = Role.Tab, onClick = onClick)
             .semantics { selected = isOn }.padding(horizontal = Metrics.spaceM, vertical = Metrics.spaceS),
         style = TextStyleToken.body.style.copy(fontWeight = if (isOn) FontWeight.W600 else FontWeight.W400),
         color = if (isOn) c.onInk else c.ink,
@@ -129,8 +133,7 @@ private fun SideItem(title: String, isOn: Boolean, onClick: () -> Unit) {
 private val inset = Metrics.spaceXxxl
 
 @Composable
-private fun AccountsPage(app: PhoneApp) {
-    val authorizer = rememberGoogleAuthorizer()
+private fun AccountsPage(app: PhoneApp, authorizer: GoogleAuthorizer) {
     SectionRule("연결된 계정", Modifier.padding(horizontal = inset))
     if (app.calendars.accounts.isEmpty()) {
         Text("아직 연결한 계정이 없어요. Google·iCloud 계정을 추가하면 그 일정이 달력에 보여요.", Modifier.padding(horizontal = inset),
@@ -141,9 +144,8 @@ private fun AccountsPage(app: PhoneApp) {
 }
 
 @Composable
-private fun GeneralPage(app: PhoneApp, wide: WideModel) {
+private fun GeneralPage(app: PhoneApp, wide: WideModel, authorizer: GoogleAuthorizer) {
     val c = Ink.colors
-    val authorizer = rememberGoogleAuthorizer()
     SectionRule("모양", Modifier.padding(horizontal = inset))
     Row(Modifier.padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Metrics.spaceL)) {
         Check("색과 함께 패턴도 표시", "캘린더마다 모양을 함께 그려요. 모양은 계정에서 캘린더마다 골라요.", wide.showsPatterns, Modifier.weight(1f)) {

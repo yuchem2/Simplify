@@ -103,7 +103,7 @@ private fun WideModel.run(command: Command, app: PhoneApp): Boolean {
     // The popover's details: Return edits, ⌫ asks to delete (Swift's `EventDetailView` keys); Esc closes any of it.
     if (command == Command.ESCAPE) {
         when {
-            isSettingsOpen -> closeSettings(calendars)
+            isSettingsOpen -> closeSettings(app)
             state != null -> requestClosePopover()
             else -> return todoKeys?.invoke(command) == true
         }

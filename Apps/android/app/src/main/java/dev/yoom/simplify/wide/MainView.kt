@@ -107,7 +107,7 @@ fun MainView(app: PhoneApp, wide: WideModel) {
     val anchors = remember { EventAnchors() }
     // The month grid's weeks, or the whole year in the year view.
     LaunchedEffect(wide.shownRange) { calendars.show(wide.shownDays, wide.calendar) }
-    BackHandler(enabled = wide.isModalOpen) { if (wide.isSettingsOpen) wide.closeSettings(calendars) else wide.requestClosePopover() }
+    BackHandler(enabled = wide.isModalOpen) { if (wide.isSettingsOpen) wide.closeSettings(app) else wide.requestClosePopover() }
     SimplifyTheme(showsPatterns = wide.showsPatterns) {
         CompositionLocalProvider(LocalEventAnchors provides anchors) {
             Box(Modifier.fillMaxSize().background(Ink.colors.paper).wideKeys(app, wide)) {
