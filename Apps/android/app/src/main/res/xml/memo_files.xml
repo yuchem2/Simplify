@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Attached files handed to other apps (열기, 복사) through the FileProvider `<package>.files`: only the attachment folder. -->
+<paths>
+    <files-path name="attachments" path="Attachments/" />
+</paths>

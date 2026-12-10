@@ -61,6 +61,7 @@ class PhoneSync(private val app: PhoneApp) {
     private var isBusy = false
     /** This pass could not put an attached file on a full Google Drive: said, though the memos went. */
     private var attachmentsFull = false
+    private var sweepsAfterPull = false
     private var waitingPull = false
     private var waitingPush = false
     /** The pull put off is a store's first (`force`). */
@@ -75,6 +76,9 @@ class PhoneSync(private val app: PhoneApp) {
             driveEmail = defaults[DRIVE_EMAIL_KEY] as? String
             open()
         }
+        // Attachments an earlier run left unused: cleared now, or after the first pull when syncing, so a memo
+        // another device changed meanwhile counts.
+        if (engine == null) app.memos.sweepAttachments() else sweepsAfterPull = true
     }
 
     /** 끄기: this phone stops syncing; Drive and every device's files stay as they are. */
@@ -84,6 +88,7 @@ class PhoneSync(private val app: PhoneApp) {
         for (key in listOf(DRIVE_ACCOUNT_KEY, DRIVE_EMAIL_KEY)) defaults[key] = null
         // Histories go whichever store is left, as on the Mac (`DeviceSync.disconnect`).
         DiarySync.forget(defaults)
+        app.memos.attachmentsSynced(emptySet(), emptySet())
         driveEmail = null
         lastSyncedAt = null
         problem = null
@@ -211,6 +216,10 @@ class PhoneSync(private val app: PhoneApp) {
                     engine.sync(force = force, took = { applied -> runBlocking(Dispatchers.Main) { take(applied) } })
                 }
                 syncAttachments(engine)
+                if (sweepsAfterPull) {
+                    sweepsAfterPull = false
+                    app.memos.sweepAttachments()
+                }
             } else {
                 withContext(Dispatchers.IO) { engine.push() }
             }
@@ -253,14 +262,14 @@ class PhoneSync(private val app: PhoneApp) {
      * read, as nothing is then known to be unused.
      */
     private suspend fun syncAttachments(engine: DiarySync, uploadsOnly: Boolean = false) {
-        // shortcut: the memo agent's PhoneMemos has no `attachmentsSynced(waiting, changed)` yet; cards are redrawn on readAfresh only. Wire it when PhoneMemos grows it.
         try {
-            withContext(Dispatchers.IO) {
-                val referenced = Memos.attachmentsInUse(app.services.diary) ?: return@withContext
+            val report = withContext(Dispatchers.IO) {
+                val referenced = Memos.attachmentsInUse(app.services.diary) ?: return@withContext null
                 // A store left meanwhile is not touched again.
-                if (this@PhoneSync.engine !== engine) return@withContext
+                if (this@PhoneSync.engine !== engine) return@withContext null
                 AttachmentSync.pass(app.services.attachments, engine.store, referenced, uploadsOnly)
             }
+            report?.let { app.memos.attachmentsSynced(it.waiting, it.changed) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

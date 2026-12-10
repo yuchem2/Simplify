@@ -228,11 +228,11 @@ object MemoTablePaste {
     fun newID(): String = UUID.randomUUID().toString().take(8).lowercase()
 
     private val TABLE = Regex("<table\\b.*?</table>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val HIDDEN = Regex("(?U)<(head|style|script)\\b.*?</\\1\\s*>|<!--.*?-->", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val HIDDEN = Regex("<(head|style|script)\\b.*?</\\1\\s*>|<!--.*?-->", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val TAG = Regex("<[^>]+>")
     private val ROW = Regex("<tr\\b.*?</tr>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val CELL = Regex("<t[dh]\\b[^>]*>(.*?)</t[dh]>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val BREAK = Regex("(?U)<br\\s*/?>|</p>", RegexOption.IGNORE_CASE)
+    private val BREAK = Regex("<br\\s*/?>|</p>", RegexOption.IGNORE_CASE)
 
     /**
      * The first `<table>`'s cells as words, row by row, for where no platform reader takes HTML
