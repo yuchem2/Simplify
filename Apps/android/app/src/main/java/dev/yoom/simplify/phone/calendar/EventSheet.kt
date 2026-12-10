@@ -169,13 +169,13 @@ fun EventSheet(editor: EventEditor, app: PhoneApp, onDismiss: () -> Unit) {
             }
             // 시작 | 끝 side by side, the picker for the one opened under them.
             Row(Modifier.height(IntrinsicSize.Min)) {
-                Box(Modifier.weight(1f)) {
-                    SheetRow("시작") { FieldButton(EventText.stamp(f.start, day = true, time = !f.isAllDay, calendar), opened == Field.START) { opened = if (opened == Field.START) null else Field.START } }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    SheetRow("시작", Modifier.fillMaxHeight()) { FieldButton(EventText.stamp(f.start, day = true, time = !f.isAllDay, calendar), opened == Field.START) { opened = if (opened == Field.START) null else Field.START } }
                 }
                 Box(Modifier.width(Metrics.line).fillMaxHeight().background(c.shadeSoft))
-                Box(Modifier.weight(1f)) {
+                Box(Modifier.weight(1f).fillMaxHeight()) {
                     val sameDay = calendar.date(f.start) == calendar.date(f.end)
-                    SheetRow(if (f.isAllDay) "마지막 날" else "끝") {
+                    SheetRow(if (f.isAllDay) "마지막 날" else "끝", Modifier.fillMaxHeight()) {
                         FieldButton(EventText.stamp(if (f.isAllDay) editor.lastDay else f.end, day = f.isAllDay || !sameDay, time = !f.isAllDay, calendar),
                             opened == Field.END) { opened = if (opened == Field.END) null else Field.END }
                     }
@@ -292,8 +292,9 @@ private fun RepeatRows(editor: EventEditor, app: PhoneApp, endDayOpen: Boolean, 
 
 /** A row of the sheet: its small label over what it holds, a hairline under. */
 @Composable
-private fun SheetRow(label: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
+private fun SheetRow(label: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    // SpaceBetween keeps the hairline at the bottom when a taller neighbour (시작 | 끝) stretches the row.
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.SpaceBetween) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Metrics.spaceXl, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(Metrics.spaceS)) {
             label?.let { Text(it, style = system(12f, FontWeight.W600)) }
             content()
