@@ -1,8 +1,6 @@
 package dev.yoom.simplify.wide.event
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -18,18 +16,23 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.dp
+import dev.yoom.simplify.core.calendar.EventDragItem
+import dev.yoom.simplify.core.calendar.EventEditor
+import dev.yoom.simplify.core.calendar.EventMove
 import dev.yoom.simplify.core.calendar.EventOccurrence
+import dev.yoom.simplify.core.google.CalendarSyncError
+import dev.yoom.simplify.phone.calendar.ComposeCells
+import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import dev.yoom.simplify.phone.PhoneApp
 import dev.yoom.simplify.phone.calendar.CalendarController
 import dev.yoom.simplify.ui.ArrowPopover
-import dev.yoom.simplify.ui.Metrics
-import dev.yoom.simplify.wide.Placeholder
 import dev.yoom.simplify.wide.WideModel
 import java.time.Instant
 
-// The event popover (Swift's `EventPopover.swift`): its state, the anchors it points at, and the layer that
-// shows it over the paper. A4-1 leaves the card's insides as a placeholder; the details, the editor and the
-// questions come in A4-c.
+// The event popover (Swift's `EventPopover.swift`): its state, the anchors it points at, the layer that shows
+// it over the paper, opening, moving and closing, and saving (`EventActions`).
 
 /** The open event popover: details, the editor, or a question over either, pointing at [anchor] ([EventAnchor]). */
 data class EventPopoverState(
@@ -43,8 +46,19 @@ data class EventPopoverState(
 ) {
     sealed interface Content {
         data class Detail(val occurrence: EventOccurrence) : Content
-        /** Editing an event on screen, or a new one on [day] ([occurrence] null). A4-c swaps in its editor model. */
-        data class Editor(val occurrence: EventOccurrence?, val day: Instant) : Content
+        /**
+         * Editing an event on screen, or a new one ([EventEditor.occurrence] null), with how saving goes (Swift's
+         * `EventEditorModel.phase`). One instance per editor, kept through the questions asked over it.
+         */
+        class Editor(val editor: EventEditor) : Content {
+            var phase by mutableStateOf<Phase>(Phase.Editing)
+        }
+    }
+
+    sealed interface Phase {
+        data object Editing : Phase
+        data object Saving : Phase
+        data class Failed(val message: String) : Phase
     }
 
     enum class Question { DISCARD, DELETE, SAVE_SCOPE }
@@ -53,8 +67,12 @@ data class EventPopoverState(
     val occurrence: EventOccurrence?
         get() = when (content) {
             is Content.Detail -> content.occurrence
-            is Content.Editor -> content.occurrence
+            is Content.Editor -> content.editor.occurrence
         }
+
+    /** Cancelling the question closes the popover: a dragged event's scope, asked before any save. */
+    val cancelClosesPopover: Boolean
+        get() = isMove && (content as? Content.Editor)?.phase == Phase.Editing
 }
 
 /** The keys rows and day cells register under, so the popover can point at the one it is about. */
@@ -124,16 +142,30 @@ fun EventPopoverLayer(app: PhoneApp, wide: WideModel, modifier: Modifier = Modif
             else wide.requestClosePopover()
         },
         modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() },
-        likelyHeight = Metrics.spaceXxl * if (state.content is EventPopoverState.Content.Editor) 23 else 11,
+        likelyHeight = when {
+            state.question != null && state.question != EventPopoverState.Question.DISCARD -> 400.dp
+            state.content is EventPopoverState.Content.Editor && state.question == null -> 470.dp
+            else -> 220.dp
+        },
     ) {
-        Column(Modifier.padding(Metrics.spaceXl)) {
-            Placeholder("EventPopoverCard (A4-c) · ${state.content::class.simpleName} · ${state.occurrence?.title ?: "새 일정"}")
+        // The card's insides: the question it is asking, or the details or the editor.
+        val question = state.question
+        val content = state.content
+        when {
+            question != null -> EventQuestionView(app, wide, state, question)
+            content is EventPopoverState.Content.Detail -> EventDetailView(app, wide, content.occurrence)
+            content is EventPopoverState.Content.Editor -> EventEditorView(app, wide, content)
         }
     }
 }
 
-/** A tap on an event: its details beside [anchor]. */
+/** A tap on an event: its details beside [anchor]; when they are already showing, the editor instead. */
 fun WideModel.openEvent(occurrence: EventOccurrence, day: Instant, anchor: String, calendars: CalendarController) {
+    val shown = popover?.content
+    if (shown is EventPopoverState.Content.Detail && shown.occurrence.id == occurrence.id) {
+        edit(occurrence, calendars)
+        return
+    }
     if (isModalOpen) return
     select(day)
     selectedEventID = occurrence.id
@@ -143,19 +175,90 @@ fun WideModel.openEvent(occurrence: EventOccurrence, day: Instant, anchor: Strin
 /** Turns the open popover into the editor for [occurrence], when its calendar can be written. */
 fun WideModel.edit(occurrence: EventOccurrence, calendars: CalendarController): Boolean {
     if (!calendars.isWritable(occurrence.sourceID)) return false
-    popover = EventPopoverState(EventPopoverState.Content.Editor(occurrence, selectedDay), popover?.anchor ?: EventAnchor.cell(selectedDay))
+    val event = calendars.event(occurrence.eventID) ?: return false
+    val editor = EventEditor.editing(occurrence, event, calendar, ComposeCells)
+    popover = EventPopoverState(EventPopoverState.Content.Editor(editor), popover?.anchor ?: EventAnchor.cell(selectedDay))
     return true
 }
 
-/** 새 일정: a new event on [day], in the calendar new events start in. */
+/** 새 일정: a new event on [day], from the next full hour for an hour, in the calendar new events start in. */
 fun WideModel.newEvent(day: Instant, calendars: CalendarController) {
-    if (isModalOpen || calendars.defaultSourceForNewEvent == null) return
+    val sourceID = calendars.defaultSourceForNewEvent
+    if (isModalOpen || sourceID == null) return
     select(day)
-    popover = EventPopoverState(EventPopoverState.Content.Editor(null, selectedDay), EventAnchor.cell(selectedDay))
+    val editor = EventEditor.new(selectedDay, sourceID, calendar, cells = ComposeCells)
+    popover = EventPopoverState(EventPopoverState.Content.Editor(editor), EventAnchor.cell(selectedDay))
 }
 
-/** Back, or a tap outside. A4-c: an editor with changes asks first. */
-fun WideModel.requestClosePopover() {
-    if (popover?.isBusy == true) return
-    popover = null
+/**
+ * An event row dropped on [day]: the event moves by the days between the day its row was picked up on and [day],
+ * keeping its times. A repeating one first asks how far the change reaches, beside the day it was dropped on; a
+ * failed save opens the editor there. False when nothing moves: the same day, an event gone, or a calendar it
+ * cannot be written to.
+ */
+fun WideModel.moveEvent(item: EventDragItem, day: Instant, calendars: CalendarController): Boolean {
+    if (isModalOpen) return false
+    val days = EventMove.days(item.day, day, calendar)
+    if (days == 0) return false
+    val occurrence = calendars.slots[item.day]?.firstOrNull { it.occurrence.id == item.occurrenceID }?.occurrence ?: return false
+    if (!calendars.isWritable(occurrence.sourceID)) return false
+    val event = calendars.event(occurrence.eventID) ?: return false
+    val editor = EventEditor.editing(occurrence, event, calendar, ComposeCells)
+    val (start, end) = EventMove.shift(occurrence.start, occurrence.end, days, calendar)
+    editor.fields = editor.fields.copy(start = start, end = end)
+    val anchor = EventAnchor.cell(calendar.startOfDay(day))
+    val content = EventPopoverState.Content.Editor(editor)
+    when {
+        // Past the day the series ends: the editor says why, as it would for the same change made there.
+        editor.endProblem != null -> popover = EventPopoverState(content, anchor)
+        editor.isRepeating -> popover = EventPopoverState(content, anchor, EventPopoverState.Question.SAVE_SCOPE, isMove = true)
+        else -> saveEvent(content, CalendarController.WriteScope.ALL_OCCURRENCES, calendars, failureAnchor = anchor)
+    }
+    return true
 }
+
+/** Back, or a tap outside: a question goes back to what it was over, an editor with changes asks first. */
+fun WideModel.requestClosePopover() {
+    val state = popover ?: return
+    if (state.isBusy) return
+    val editor = state.content as? EventPopoverState.Content.Editor
+    popover = when {
+        state.question != null && state.cancelClosesPopover -> null
+        state.question != null -> state.copy(question = null)
+        editor?.phase == EventPopoverState.Phase.Saving -> return
+        editor != null && editor.editor.isDirty -> state.copy(question = EventPopoverState.Question.DISCARD)
+        else -> null
+    }
+}
+
+/** Asks [question] over what the popover shows. */
+internal fun WideModel.ask(question: EventPopoverState.Question?) {
+    popover = popover?.copy(question = question)
+}
+
+/**
+ * Saves the editor (Swift's `EventActions.save`): the change shows at once and goes to the calendar behind the
+ * screen; one the calendar refuses comes back as a toast and waits in 보내지 못한 일정. [failureAnchor]: a save
+ * with no popover of its own (a dragged event) opens the editor there when it cannot be saved at all.
+ */
+internal fun WideModel.saveEvent(content: EventPopoverState.Content.Editor, scope: CalendarController.WriteScope, calendars: CalendarController,
+                                 failureAnchor: String? = null) {
+    if (popover?.content === content) ask(null)
+    content.phase = EventPopoverState.Phase.Saving
+    calendars.work.launch {
+        try {
+            calendars.save(content.editor, scope)
+            calendars.rememberSource(content.editor.fields.sourceID)
+            // Only this editor's popover: another may have opened meanwhile.
+            if (popover?.content === content) popover = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            content.phase = EventPopoverState.Phase.Failed(e.eventWriteMessage)
+            if (failureAnchor != null && !isModalOpen) popover = EventPopoverState(content, failureAnchor)
+        }
+    }
+}
+
+/** The reason shown when a save or a delete fails. */
+internal val Throwable.eventWriteMessage: String get() = (this as? CalendarSyncError)?.message ?: "잠시 뒤 다시 시도해 주세요."

@@ -118,6 +118,9 @@ class EventEditor private constructor(
     /** 반복 종료 shows under a preset; a custom rule is kept as it is, end and all. */
     val showsEnd: Boolean get() = showsRepeat && fields.repeatChoice.preset.let { it != null && it != RepeatPreset.NONE }
 
+    /** The repeat rule or where it ends changed: that cannot go on one occurrence alone. */
+    val repeatChanged: Boolean get() = fields.repeatChoice != initial.repeatChoice || endChanged
+
     private val endChanged: Boolean
         get() {
             val now = fields.compared
@@ -273,6 +276,13 @@ class EventEditor private constructor(
 
         fun monthLater(start: Instant, calendar: SimplifyCalendar): Instant =
             calendar.zoned(calendar.startOfDay(start)).plusMonths(1).toInstant()
+
+        /** The series' first occurrence, where 이후 모든 일정 would be the whole series. */
+        fun isFirstOccurrence(occurrence: EventOccurrence, event: EventSnapshot, calendar: SimplifyCalendar): Boolean {
+            if (event.recurringEventID != null) return false
+            val seriesStart = if (event.isAllDay) event.startDay?.let { DayKey.date(it, calendar) } else event.start
+            return seriesStart?.let { Duration.between(it, occurrence.start).abs() < Duration.ofSeconds(1) } ?: false
+        }
 
         fun isRepeating(event: EventSnapshot): Boolean =
             event.recurrence != null || event.recurrenceUnsupported || event.recurringEventID != null

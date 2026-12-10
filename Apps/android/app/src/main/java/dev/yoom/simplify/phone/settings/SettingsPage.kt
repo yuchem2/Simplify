@@ -94,30 +94,13 @@ fun SettingsPage(app: PhoneApp) {
     val calendars = app.calendars
     val c = Ink.colors
     val authorizer = rememberGoogleAuthorizer()
-    // The Apple ID of the iCloud sheet: "" adds one, an address connects that one again.
-    var iCloud by remember { mutableStateOf<String?>(null) }
-    var shownAccount by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         PageHeader(leading = { Text("설정", Modifier.padding(vertical = Metrics.spaceXs + 1.dp), style = display(22f)) })
         Spine()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Metrics.spaceXxxl)) {
             Group("캘린더 계정")
-            calendars.accounts.forEach { account ->
-                SettingsRow {
-                    AccountRow(app, account, Modifier.weight(1f)) { shownAccount = account.id }
-                    if (account.status == CalendarAccount.Status.NEEDS_REAUTH) {
-                        // As the Mac's 다시 연결: Google signs in again to the same account, iCloud asks for a new app-specific password.
-                        DrawnButton("다시 연결", {
-                            when (account.provider) {
-                                CalendarProviderKind.GOOGLE -> calendars.work.launch { calendars.addGoogleAccount(authorizer, account.email) }
-                                else -> { calendars.resetAddState(); iCloud = account.email }
-                            }
-                        }, kind = ButtonKind.Primary, enabled = calendars.addState != CalendarController.AddState.SigningIn)
-                    }
-                }
-            }
-            AddRows(app, authorizer) { calendars.resetAddState(); iCloud = "" }
+            AccountRows(app, authorizer)
             Group("메모·할 일 동기화")
             SyncRows(app, authorizer)
             Group("보기")
@@ -136,6 +119,33 @@ fun SettingsPage(app: PhoneApp) {
             }
         }
     }
+}
+
+/**
+ * The calendar accounts (a tap opens one's calendars), 다시 연결, and + 계정 추가 with how adding goes, with the
+ * iCloud and account sheets they open. The wide screen's settings box shows the same rows.
+ */
+@Composable
+internal fun AccountRows(app: PhoneApp, authorizer: GoogleAuthorizer) {
+    val calendars = app.calendars
+    // The Apple ID of the iCloud sheet: "" adds one, an address connects that one again.
+    var iCloud by remember { mutableStateOf<String?>(null) }
+    var shownAccount by remember { mutableStateOf<String?>(null) }
+    calendars.accounts.forEach { account ->
+        SettingsRow {
+            AccountRow(app, account, Modifier.weight(1f)) { shownAccount = account.id }
+            if (account.status == CalendarAccount.Status.NEEDS_REAUTH) {
+                // As the Mac's 다시 연결: Google signs in again to the same account, iCloud asks for a new app-specific password.
+                DrawnButton("다시 연결", {
+                    when (account.provider) {
+                        CalendarProviderKind.GOOGLE -> calendars.work.launch { calendars.addGoogleAccount(authorizer, account.email) }
+                        else -> { calendars.resetAddState(); iCloud = account.email }
+                    }
+                }, kind = ButtonKind.Primary, enabled = calendars.addState != CalendarController.AddState.SigningIn)
+            }
+        }
+    }
+    AddRows(app, authorizer) { calendars.resetAddState(); iCloud = "" }
     LaunchedEffect(Unit) { if (PhoneSample.shot == "icloud") iCloud = "" }
     iCloud?.let { known -> ICloudSheet(app, known.ifEmpty { null }) { iCloud = null } }
     shownAccount?.let { id -> calendars.accounts.firstOrNull { it.id == id }?.let { AccountSheet(app, it) { shownAccount = null } } }
@@ -205,7 +215,7 @@ private fun Status(text: String) =
 
 /** 마지막으로 쓴 캘린더, or one of the calendars a new event can go to (the Mac's 설정 › 일반 › 새 일정). */
 @Composable
-private fun NewEventCalendarMenu(calendars: CalendarController) {
+internal fun NewEventCalendarMenu(calendars: CalendarController) {
     val c = Ink.colors
     val chosen = calendars.chosenNewEventSource
     val shown = chosen ?: calendars.defaultSourceForNewEvent?.let { calendars.sources[it] }
@@ -238,7 +248,7 @@ private fun NewEventCalendarMenu(calendars: CalendarController) {
 
 /** 메모·할 일 동기화: off, or Google Drive (Android has no iCloud Drive). */
 @Composable
-private fun SyncRows(app: PhoneApp, authorizer: GoogleAuthorizer) {
+internal fun SyncRows(app: PhoneApp, authorizer: GoogleAuthorizer) {
     val sync = app.sync
     val c = Ink.colors
     var choosing by remember { mutableStateOf(false) }
