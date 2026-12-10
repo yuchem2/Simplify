@@ -111,7 +111,7 @@ private fun NavWord(text: String, label: String?, onClick: () -> Unit) {
         Modifier.height(32.dp).widthIn(min = 32.dp).plainClick(onClick = onClick).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
             .padding(horizontal = Metrics.spaceXs),
         contentAlignment = Alignment.Center,
-    ) { Text(text, style = if (text.length == 1) system(16f) else TextStyleToken.small.style) }
+    ) { Text(text, style = if (text.length == 1) chevron(16f) else TextStyleToken.small.style) }
 }
 
 /** `11월 12일 목요일`. */

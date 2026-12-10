@@ -84,6 +84,7 @@ import dev.yoom.simplify.ui.Spine
 import dev.yoom.simplify.ui.display
 import dev.yoom.simplify.ui.ink
 import dev.yoom.simplify.ui.plainClick
+import dev.yoom.simplify.ui.chevron
 import dev.yoom.simplify.ui.system
 import kotlinx.coroutines.launch
 
@@ -141,7 +142,7 @@ fun SettingsPage(app: PhoneApp) {
                 Group("개발")
                 SettingsRow(Modifier.plainClick { checking = true }) {
                     Text("개발: A2 확인 화면", Modifier.weight(1f), style = system(15f))
-                    Text("›", style = system(13f), color = c.inkSoft)
+                    Text("›", style = chevron(13f), color = c.inkSoft)
                 }
             }
         }
@@ -167,7 +168,7 @@ private fun AccountRow(app: PhoneApp, account: CalendarController.Account, modif
             Text(if (account.provider == CalendarProviderKind.ICLOUD) "iCloud" else account.email, style = system(15f))
             Text(accountDetail(app, account), style = system(12f), color = c.inkSoft)
         }
-        if (account.status != CalendarAccount.Status.NEEDS_REAUTH) Text("›", style = system(13f), color = c.inkSoft)
+        if (account.status != CalendarAccount.Status.NEEDS_REAUTH) Text("›", style = chevron(13f), color = c.inkSoft)
     }
 }
 
@@ -231,7 +232,7 @@ private fun NewEventCalendarMenu(calendars: CalendarController) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Metrics.spaceS)) {
             shown?.let { Mark(it.look.ink, size = 10.dp, outlined = false, shape = it.look.shape) }
             Text(chosen?.name ?: "마지막으로 쓴 캘린더", style = system(15f), maxLines = 1, color = if (enabled) c.ink else c.inkFaint)
-            Text("›", style = system(13f), color = c.inkSoft)
+            Text("›", style = chevron(13f), color = c.inkSoft)
         }
         DropdownMenu(menu, { menu = false }, containerColor = c.paper) {
             fun pick(id: String?) {

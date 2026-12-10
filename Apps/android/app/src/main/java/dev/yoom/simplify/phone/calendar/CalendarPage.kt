@@ -97,6 +97,7 @@ import dev.yoom.simplify.ui.fixedSp
 import dev.yoom.simplify.ui.ink
 import dev.yoom.simplify.ui.plainClick
 import dev.yoom.simplify.ui.stepSwipe
+import dev.yoom.simplify.ui.chevron
 import dev.yoom.simplify.ui.system
 import dev.yoom.simplify.ui.tapOnly
 import dev.yoom.simplify.ui.tint
@@ -468,7 +469,7 @@ private fun DaySection(app: PhoneApp, facts: DiaryFacts, scroll: ScrollState, fo
                     Text("메모 ${facts.memoCount}개 · 할 일 ${facts.todoDone}/${facts.todoTotal}", style = system(14f, tabular = true))
                     Text("누르면 이날 메모로", style = system(12f), color = c.inkSoft)
                 }
-                Text("›", style = system(13f), color = c.inkSoft)
+                Text("›", style = chevron(13f), color = c.inkSoft)
             }
         }
     }

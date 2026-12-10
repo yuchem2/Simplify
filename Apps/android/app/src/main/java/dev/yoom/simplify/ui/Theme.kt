@@ -51,6 +51,15 @@ fun display(size: Float, bold: Boolean = true) = TextStyle(
     fontFeatureSettings = "tnum",
 )
 
+/**
+ * Roboto draws › and + smaller than SF Pro at the same size; the phone's chevrons and plus signs are scaled
+ * up by this so they read as large as on the iPhone (user's choice over drawing them).
+ */
+const val GLYPH_SCALE = 1.4f
+
+/** A › in the system face, as large as the iPhone's at [size]. */
+fun chevron(size: Float) = system(size * GLYPH_SCALE)
+
 /** The system face at a size, as Swift's `.system(size:weight:)`. */
 fun system(size: Float, weight: FontWeight = FontWeight.W400, tabular: Boolean = false) = TextStyle(
     fontSize = size.sp, fontWeight = weight, fontFeatureSettings = if (tabular) "tnum" else null,

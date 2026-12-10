@@ -72,6 +72,7 @@ import dev.yoom.simplify.ui.display
 import dev.yoom.simplify.ui.ink
 import dev.yoom.simplify.ui.plainClick
 import dev.yoom.simplify.ui.style
+import dev.yoom.simplify.ui.chevron
 import dev.yoom.simplify.ui.system
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -228,7 +229,7 @@ private fun CalendarRow(editor: EventEditor, app: PhoneApp) {
                 Mark(current?.look?.ink, size = 10.dp, outlined = false, shape = current?.look?.shape)
                 Text(current?.let { "${it.name} · ${accountName(it.accountID)}" } ?: "캘린더 고르기", Modifier.weight(1f), style = system(15f),
                     color = if (editor.isNew) c.ink else c.inkSoft)
-                Text("›", style = system(15f), color = c.inkSoft)
+                Text("›", style = chevron(15f), color = c.inkSoft)
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.paper) {
                 calendars.writableSources.forEach { (account, sources) ->
@@ -256,7 +257,7 @@ private fun RepeatRows(editor: EventEditor, app: PhoneApp, endDayOpen: Boolean, 
             Row(Modifier.fillMaxWidth().plainClick { menu = true }, verticalAlignment = Alignment.CenterVertically) {
                 Text(f.repeatChoice.label(f.start, calendar), Modifier.weight(1f), style = system(15f),
                     color = if (f.repeatChoice == EventEditor.RepeatChoice.NONE) c.inkSoft else c.ink)
-                Text("›", style = system(15f), color = c.inkSoft)
+                Text("›", style = chevron(15f), color = c.inkSoft)
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.paper) {
                 EventEditor.RepeatChoice.presets.forEach { choice ->

@@ -297,7 +297,7 @@ fun StepTitle(main: String, small: String, previous: String, next: String, step:
 @Composable
 private fun StepArrow(glyph: String, label: String, onClick: () -> Unit) {
     Box(Modifier.size(28.dp, 40.dp).plainClick(onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Text(glyph, style = system(22f), color = Ink.colors.inkSoft)
+        Text(glyph, style = chevron(22f), color = Ink.colors.inkSoft)
     }
 }
 

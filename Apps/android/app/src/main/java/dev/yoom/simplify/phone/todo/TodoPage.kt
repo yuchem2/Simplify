@@ -103,6 +103,8 @@ import dev.yoom.simplify.ui.ink
 import dev.yoom.simplify.ui.plainClick
 import dev.yoom.simplify.ui.stepSwipe
 import dev.yoom.simplify.ui.style
+import dev.yoom.simplify.ui.chevron
+import dev.yoom.simplify.ui.GLYPH_SCALE
 import dev.yoom.simplify.ui.system
 
 private val BOX_WIDTH = 28.dp
@@ -289,7 +291,7 @@ private fun GroupHead(title: String, entries: List<TodoEntry>, isFolded: Boolean
                 .semantics { contentDescription = if (isFolded) "펼치기" else "접기"; stateDescription = if (isFolded) "접힘" else "펼침" },
             contentAlignment = Alignment.Center,
         ) {
-            Text("›", Modifier.rotate(if (isFolded) 0f else 90f), style = system(17f))
+            Text("›", Modifier.rotate(if (isFolded) 0f else 90f), style = chevron(17f))
         }
     }
 }
@@ -416,9 +418,9 @@ private fun TodoMenu(entry: TodoEntry, home: Period, actions: TodoMenuActions, c
             "main" -> {
                 item("이름 고치기", perform = actions.rename)()
                 DropdownMenuItem(text = { Text("색", style = TextStyleToken.item.style) }, onClick = { level = "color" },
-                    trailingIcon = { Text("›", style = system(15f), color = c.inkSoft) })
+                    trailingIcon = { Text("›", style = chevron(15f), color = c.inkSoft) })
                 DropdownMenuItem(text = { Text("넘기기", style = TextStyleToken.item.style) }, onClick = { level = "pass" },
-                    trailingIcon = { Text("›", style = system(15f), color = c.inkSoft) })
+                    trailingIcon = { Text("›", style = chevron(15f), color = c.inkSoft) })
                 HorizontalDivider(color = c.shadeSoft)
                 item(if (entry.isLink) "이 칸에서 빼기" else "지우기", color = c.danger, perform = actions.remove)()
             }
@@ -486,7 +488,7 @@ private fun AddLine(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(BOX_WIDTH), contentAlignment = Alignment.Center) {
-            Text("+", style = system(14f, FontWeight.W500), color = c.inkFaint)
+            Text("+", style = system(14f * GLYPH_SCALE, FontWeight.W500), color = c.inkFaint)
         }
         Spacer(Modifier.width(GAP))
         if (isOpen) {
