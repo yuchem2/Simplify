@@ -1,6 +1,10 @@
 package dev.yoom.simplify.data
 
 import android.content.Context
+import dev.yoom.simplify.core.caldav.CalDAVCredentials
+import dev.yoom.simplify.core.google.CalDAVCredentialStore
+import dev.yoom.simplify.core.google.HTTPTransport
+import java.io.IOException
 import dev.yoom.simplify.core.caldav.CalDAVClient
 import dev.yoom.simplify.core.caldav.CalDAVProvider
 import dev.yoom.simplify.core.calendar.CalendarProvider
@@ -22,13 +26,15 @@ import java.net.URI
  */
 class AppServices(context: Context, val isSample: Boolean = false) {
     val app: Context = context.applicationContext
-    val http = OkHttpTransport()
+    // The sample reaches no network at all: an account connected in it by mistake (it looks like the app)
+    // must not sync the sample's memos into the person's real Google Drive or calendars.
+    val http: HTTPTransport = if (isSample) HTTPTransport { throw IOException("sample mode has no network") } else OkHttpTransport()
     /** Where the app keeps its files (pending event writes, attachments). */
     val files: File = if (isSample) File(app.cacheDir, "sample").apply { deleteRecursively(); mkdirs() } else app.filesDir
     val defaults: Defaults = if (isSample) MemoryDefaults() else PreferenceDefaults(app)
     val diary = if (isSample) RoomDiaryStore.inMemory(app) else RoomDiaryStore.open(app)
     val cache = if (isSample) RoomCalendarCache.inMemory(app) else RoomCalendarCache.open(app)
-    val passwords = KeystoreCredentialStore(app)
+    val passwords: CalDAVCredentialStore = if (isSample) SampleCredentials() else KeystoreCredentialStore(app)
     val engine = CalendarSyncEngine(cache)
     val attachments = AttachmentStore(File(files, "Attachments"))
 
@@ -44,4 +50,12 @@ class AppServices(context: Context, val isSample: Boolean = false) {
             CalendarProviderKind.REMINDERS -> error("no reminders on Android")
         }
     }
+}
+
+/** The sample's passwords, in memory only. */
+private class SampleCredentials : CalDAVCredentialStore {
+    private val saved = mutableMapOf<String, CalDAVCredentials>()
+    override fun load(accountID: String) = saved[accountID]
+    override fun save(credentials: CalDAVCredentials, accountID: String) { saved[accountID] = credentials }
+    override fun delete(accountID: String) { saved -= accountID }
 }
