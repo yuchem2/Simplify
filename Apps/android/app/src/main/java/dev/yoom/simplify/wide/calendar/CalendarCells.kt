@@ -38,7 +38,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.yoom.simplify.core.calendar.EventDragItem
-import dev.yoom.simplify.core.calendar.EventMove
 import dev.yoom.simplify.core.calendar.EventOccurrence
 import dev.yoom.simplify.core.period.Period
 import dev.yoom.simplify.core.period.PeriodScope
@@ -55,13 +54,12 @@ import dev.yoom.simplify.ui.TextStyleToken
 import dev.yoom.simplify.ui.TokenColors
 import dev.yoom.simplify.ui.style
 import dev.yoom.simplify.wide.WideModel
+import dev.yoom.simplify.wide.event.moveEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
-import kotlin.coroutines.cancellation.CancellationException
 
 // What the month, the week grid, the year and the small month share: the day's memo and ToDo marks, a day's
 // tap and double tap, an event's colours and outlines, and dragging an event row to another day.
@@ -191,7 +189,7 @@ fun Modifier.takesEvent(day: Instant, isTargeted: MutableState<Boolean>, app: Ph
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 isTargeted.value = false
                 val item = event.toAndroidDragEvent().localState as? EventDragItem ?: return false
-                return wide.dropEvent(item, current, app.calendars)
+                return wide.moveEvent(item, current, app.calendars)
             }
 
             // Only an event row lights the day.
@@ -201,33 +199,4 @@ fun Modifier.takesEvent(day: Instant, isTargeted: MutableState<Boolean>, app: Ph
         }
     }
     dragAndDropTarget({ EVENT_DRAG_MIME in it.mimeTypes() }, target)
-}
-
-/**
- * An event row dropped on [day]: it moves by the days between the day its row was picked up on and [day],
- * keeping its times (Swift's `AppModel.moveEvent`). False when nothing moves.
- *
- * shortcut: a stand-in until A4-c's `WideModel.moveEvent` (wide/event) is merged; it moves non-repeating events only
- * (no scope question) and drops a save that fails at once. Upgrade: call `moveEvent(item, day, calendars)` and delete this.
- */
-private fun WideModel.dropEvent(item: EventDragItem, day: Instant, calendars: CalendarController): Boolean {
-    if (isModalOpen) return false
-    val days = EventMove.days(item.day, day, calendar)
-    if (days == 0) return false
-    val occurrence = calendars.slots[item.day]?.firstOrNull { it.occurrence.id == item.occurrenceID }?.occurrence ?: return false
-    if (!calendars.isWritable(occurrence.sourceID)) return false
-    val event = calendars.event(occurrence.eventID) ?: return false
-    val editor = dev.yoom.simplify.core.calendar.EventEditor.editing(occurrence, event, calendar)
-    if (editor.isRepeating) return false
-    val (start, end) = EventMove.shift(occurrence.start, occurrence.end, days, calendar)
-    editor.fields = editor.fields.copy(start = start, end = end)
-    calendars.work.launch {
-        try {
-            calendars.save(editor, CalendarController.WriteScope.ALL_OCCURRENCES)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
-    }
-    return true
 }
