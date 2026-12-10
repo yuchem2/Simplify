@@ -26,6 +26,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.yoom.simplify.phone.calendar.CalendarPage
+import dev.yoom.simplify.phone.calendar.UnsentListSheet
+import dev.yoom.simplify.phone.calendar.WriteFailureToast
 import dev.yoom.simplify.phone.memo.MemoPage
 import dev.yoom.simplify.phone.settings.SettingsPage
 import dev.yoom.simplify.phone.todo.TodoPage
@@ -52,9 +54,11 @@ fun PhoneRoot(app: PhoneApp) {
                     PhoneModel.Tab.TODO -> TodoPage(app)
                     PhoneModel.Tab.SETTINGS -> SettingsPage(app)
                 }
+                WriteFailureToast(app, Modifier.align(Alignment.BottomCenter))
             }
             if (!model.isEditingMemo) TabBar(model.tab) { model.tab = it }
         }
+        if (app.calendars.showsUnsentList) UnsentListSheet(app) { app.calendars.showsUnsentList = false }
     }
 }
 

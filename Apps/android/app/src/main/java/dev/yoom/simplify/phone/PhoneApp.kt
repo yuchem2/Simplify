@@ -20,8 +20,13 @@ class PhoneApp(val services: AppServices) {
     val memos = PhoneMemos(this)
     val sync = PhoneSync(this)
 
+    /** The activity is in front (between [resumed] and [paused]). */
+    var isResumed = false
+        private set
+
     /** The app came to the front. */
     fun resumed() {
+        isResumed = true
         model.refreshToday()
         memos.resumed()
         calendars.resumed()
@@ -30,7 +35,9 @@ class PhoneApp(val services: AppServices) {
 
     /** The app went behind: whatever waits is written now. */
     fun paused() {
+        isResumed = false
         memos.paused()
+        calendars.paused()
         sync.paused()
     }
 }

@@ -12,6 +12,24 @@ import java.util.Locale
 val PendingWrite.isFailed: Boolean get() = status is PendingWrite.Status.Failed
 
 object UnsentWrites {
+    /** How long a saved change may wait unseen: one that goes out at once never shows. */
+    val GRACE: Duration = Duration.ofSeconds(3)
+
+    /**
+     * Whether unsent changes are worth a word in the header (Swift's `showsUnsentWrites`): while offline, once
+     * refused, or after they have waited [GRACE]. Every Android account needs the network.
+     */
+    fun isShown(writes: List<PendingWrite>, isOffline: Boolean, now: Instant = Instant.now()): Boolean =
+        writes.any { isOffline || it.isFailed || Duration.between(it.createdAt, now) >= GRACE }
+
+    /** The toast for changes refused since the queue was last read: `'운동' 일정을 캘린더에 보내지 못했어요.`; null for none. */
+    fun failureMessage(fresh: List<PendingWrite>): String? {
+        val first = fresh.firstOrNull() ?: return null
+        if (fresh.size > 1) return "일정 ${fresh.size}건을 캘린더에 보내지 못했어요."
+        val title = first.draft?.title ?: first.event?.title ?: ""
+        return "${if (title.isEmpty()) "제목 없는" else "'$title'"} 일정을 캘린더에 보내지 못했어요."
+    }
+
     /** `보내지 못한 일정 1건` when any was refused, otherwise `보내기 대기 2건`. */
     fun label(writes: List<PendingWrite>): String {
         val failed = writes.count { it.isFailed }
