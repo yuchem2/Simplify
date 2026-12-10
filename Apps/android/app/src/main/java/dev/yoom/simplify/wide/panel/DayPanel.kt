@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -321,7 +322,7 @@ internal fun DayEvents(app: PhoneApp, wide: WideModel, day: Instant, empty: Stri
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.spaceXxs)) {
         slots.forEachIndexed { index, slot ->
             if (now != null && index == nowIndex) NowLine(EventText.clock(now, wide.calendar))
-            DayEventRow(app, wide, slot, day, isPast = now != null && !slot.occurrence.isBand && slot.occurrence.end <= now)
+            key(slot.occurrence.id, day) { DayEventRow(app, wide, slot, day, isPast = now != null && !slot.occurrence.isBand && slot.occurrence.end <= now) }
         }
         if (now != null && nowIndex == slots.size) NowLine(EventText.clock(now, wide.calendar))
     }
