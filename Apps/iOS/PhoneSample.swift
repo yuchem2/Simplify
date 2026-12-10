@@ -11,6 +11,8 @@ enum PhoneSample {
     static var isOn: Bool { ProcessInfo.processInfo.environment["SIMPLIFY_SAMPLE"] != nil }
     /// Which screen a screenshot run opens: `memo`, `todo`, `todofolded`, `adding`, `import`, `week`, `folded`, `settings`, `icloud`, `event`, `write`.
     static var shot: String? { ProcessInfo.processInfo.environment["SIMPLIFY_SHOT"] }
+    /// 오늘 in sample runs: the mockup's 12월 7일 (Monday), whatever the simulator's clock says.
+    static var today: Date { Calendar.simplify.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 9))! }
 
     @MainActor static func open(_ model: PhoneModel) {
         switch shot {

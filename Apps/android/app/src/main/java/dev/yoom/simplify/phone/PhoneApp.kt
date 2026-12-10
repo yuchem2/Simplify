@@ -6,15 +6,16 @@ import dev.yoom.simplify.phone.memo.PhoneMemos
 import dev.yoom.simplify.phone.settings.PhoneSync
 import dev.yoom.simplify.phone.todo.TodoBook
 import kotlinx.coroutines.MainScope
+import java.time.Instant
 
 /**
  * The phone app's parts, made once per process (Swift's `SimplifyiOSApp` wiring): the shared view state
  * and the controllers the pages read. Everything here lives on the main thread; store and network work
  * goes to `Dispatchers.IO` inside the controllers.
  */
-class PhoneApp(val services: AppServices) {
+class PhoneApp(val services: AppServices, now: Instant = Instant.now()) {
     val scope = MainScope()
-    val model = PhoneModel(services.defaults)
+    val model = PhoneModel(services.defaults, now)
     val calendars = CalendarController(this)
     val todos = TodoBook(this)
     val memos = PhoneMemos(this)
@@ -27,6 +28,8 @@ class PhoneApp(val services: AppServices) {
     /** The app came to the front. */
     fun resumed() {
         isResumed = true
+        // The sample keeps its own 오늘 and reaches nothing.
+        if (services.isSample) return
         model.refreshToday()
         memos.resumed()
         calendars.resumed()

@@ -1,5 +1,6 @@
 package dev.yoom.simplify.phone.settings
 
+import dev.yoom.simplify.phone.PhoneSample
 import android.content.pm.ApplicationInfo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -147,6 +148,7 @@ fun SettingsPage(app: PhoneApp) {
             }
         }
     }
+    LaunchedEffect(Unit) { if (PhoneSample.shot == "icloud") iCloud = "" }
     iCloud?.let { known -> ICloudSheet(app, known.ifEmpty { null }) { iCloud = null } }
     shownAccount?.let { id -> calendars.accounts.firstOrNull { it.id == id }?.let { AccountSheet(app, it) { shownAccount = null } } }
     if (checking) {

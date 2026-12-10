@@ -1,5 +1,7 @@
 package dev.yoom.simplify.phone.calendar
 
+import dev.yoom.simplify.phone.PhoneSample
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -144,6 +146,9 @@ fun CalendarPage(app: PhoneApp) {
                 WeekList(app, facts, ::open)
             }
         }
+    }
+    LaunchedEffect(Unit) {
+        if (PhoneSample.shot == "event") { delay(1000); newEvent() }
     }
     editor?.let { EventSheet(it, app) { editor = null } }
     detail?.let { EventDetailSheet(it, app) { detail = null } }

@@ -119,5 +119,8 @@ class RoomCalendarCache private constructor(private val db: CalendarDatabase) : 
     companion object {
         fun open(context: Context, name: String = "calendar.db") =
             RoomCalendarCache(Room.databaseBuilder(context, CalendarDatabase::class.java, name).fallbackToDestructiveMigration(true).build())
+
+        /** Nothing written to disk (the screenshot sample). */
+        fun inMemory(context: Context) = RoomCalendarCache(Room.inMemoryDatabaseBuilder(context, CalendarDatabase::class.java).allowMainThreadQueries().build())
     }
 }

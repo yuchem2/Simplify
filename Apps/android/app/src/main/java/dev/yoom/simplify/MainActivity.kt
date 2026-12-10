@@ -12,6 +12,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Screenshots: `am start -S -n dev.yoom.simplify/.MainActivity --es SIMPLIFY_SAMPLE 1 --es SIMPLIFY_SHOT memo` (debug only).
+        if (BuildConfig.DEBUG && intent.hasExtra("SIMPLIFY_SAMPLE")) {
+            (application as SimplifyApplication).sampleShot = intent.getStringExtra("SIMPLIFY_SHOT") ?: "month"
+        }
         enableEdgeToEdge()
         // A4 brings the Mac screen from WIDE_MIN_WIDTH; until then the phone screen at every width.
         setContent { PhoneRoot(phone) }

@@ -163,7 +163,7 @@ class CalendarController(private val app: PhoneApp) {
     private var reloadGeneration = 0
     private var slotGeneration = 0
     /** Every event change goes through here, so offline changes wait and go out in order. Used on the main thread. */
-    private val writer = EventWriter(File(services.app.filesDir, "PendingWrites.json"))
+    private val writer = EventWriter(File(services.files, "PendingWrites.json"))
 
     init {
         val connectivity = services.app.getSystemService(ConnectivityManager::class.java)
@@ -311,6 +311,8 @@ class CalendarController(private val app: PhoneApp) {
     }
 
     suspend fun syncAll() {
+        // The screenshot sample's calendars are made up: nothing to reach.
+        if (services.isSample) return
         // A timer tick or a return to the app while a sync is queued or running adds nothing.
         if (syncAllPending) return
         syncAllPending = true

@@ -14,7 +14,11 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        // BuildConfig.DEBUG turns on the screenshot sample (PhoneSample) in debug builds only.
+        buildConfig = true
+    }
 }
 
 dependencies {

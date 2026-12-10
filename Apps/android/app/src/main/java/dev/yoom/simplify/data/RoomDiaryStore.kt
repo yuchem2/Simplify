@@ -121,5 +121,8 @@ class RoomDiaryStore private constructor(private val db: DiaryDatabase) : DiaryS
     companion object {
         fun open(context: Context, name: String = "diary.db") =
             RoomDiaryStore(Room.databaseBuilder(context, DiaryDatabase::class.java, name).build())
+
+        /** Nothing written to disk (the screenshot sample). */
+        fun inMemory(context: Context) = RoomDiaryStore(Room.inMemoryDatabaseBuilder(context, DiaryDatabase::class.java).allowMainThreadQueries().build())
     }
 }
