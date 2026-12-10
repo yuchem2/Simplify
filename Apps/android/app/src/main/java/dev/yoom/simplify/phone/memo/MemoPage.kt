@@ -1,5 +1,7 @@
 package dev.yoom.simplify.phone.memo
 
+import dev.yoom.simplify.phone.PhoneSample
+import kotlinx.coroutines.delay
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -97,6 +99,9 @@ fun MemoPage(app: PhoneApp) {
     val model = app.model
     var writing by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (PhoneSample.shot == "write") { delay(2500); writing = true }
+    }
     Column(Modifier.fillMaxSize()) {
         // Writing, sideways belongs to the letters: picking them, moving the caret.
         Box(Modifier.stepSwipe(!model.isEditingMemo) { model.step(it) }) {
@@ -358,7 +363,7 @@ private fun MemoBox(app: PhoneApp, model: PhoneModel, writing: Boolean, setWriti
             memos.pickedCard = null
             setWriting(true)
         }
-        ModalBottomSheet(onDismissRequest = ::close, containerColor = c.paper, shape = androidx.compose.ui.graphics.RectangleShape) {
+        ModalBottomSheet(sheetMaxWidth = androidx.compose.ui.unit.Dp.Unspecified, onDismissRequest = ::close, containerColor = c.paper, shape = androidx.compose.ui.graphics.RectangleShape) {
             Column(Modifier.padding(bottom = Metrics.spaceXl)) {
                 Text(card.ref.name, Modifier.padding(horizontal = Metrics.spaceXl, vertical = Metrics.spaceS), style = system(13f), color = c.inkSoft)
                 SheetRow("열기") { memos.pickedCard = null; openFile(card.ref); setWriting(true) }
@@ -478,7 +483,7 @@ private fun FormulaSheet(start: PhoneMemos.FormulaDraft, put: (PhoneMemos.Formul
         put(draft)
         close()
     }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.paper,
+    ModalBottomSheet(sheetMaxWidth = androidx.compose.ui.unit.Dp.Unspecified, onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.paper,
         shape = androidx.compose.ui.graphics.RectangleShape) {
         Column(Modifier.padding(horizontal = Metrics.spaceXl).padding(bottom = Metrics.spaceXxl), verticalArrangement = Arrangement.spacedBy(Metrics.spaceL)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -532,7 +537,7 @@ private fun TodoPickSheet(memos: PhoneMemos, period: Period, done: (java.util.UU
     var query by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val current by rememberUpdatedState(done)
-    ModalBottomSheet(onDismissRequest = { current(null) }, containerColor = c.paper, shape = androidx.compose.ui.graphics.RectangleShape) {
+    ModalBottomSheet(sheetMaxWidth = androidx.compose.ui.unit.Dp.Unspecified, onDismissRequest = { current(null) }, containerColor = c.paper, shape = androidx.compose.ui.graphics.RectangleShape) {
         Column(Modifier.fillMaxWidth()) {
             Field(query, { query = it }, "할 일 찾기", Modifier.fillMaxWidth().padding(Metrics.spaceL).focusRequester(focus))
             HorizontalDivider(color = c.ink)

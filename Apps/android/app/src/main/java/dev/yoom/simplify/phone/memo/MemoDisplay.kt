@@ -298,8 +298,17 @@ class MemoDisplay(private val context: Context) {
             }
         }
 
-        // The letters' look, run by run.
-        for (run in letters.runs(line)) put(Look(run.attributes, soft && run.attributes.ink == null, false), run.range.start, run.range.end)
+        // The letters' look, run by run; a stamp's figures stay soft (iOS `stampParagraph`), so the look under them is.
+        val stampEnd = if (first.code) null else MemoTimeline.stampLength(words)?.let { Letters.offset(words, it) + line.start }
+        for (run in letters.runs(line)) {
+            val stamped = stampEnd != null && run.range.start < stampEnd
+            if (stamped && run.range.end > stampEnd!!) {
+                put(Look(run.attributes, true, false), run.range.start, stampEnd)
+                put(Look(run.attributes, soft && run.attributes.ink == null, false), stampEnd, run.range.end)
+            } else {
+                put(Look(run.attributes, (stamped || soft) && run.attributes.ink == null, false), run.range.start, run.range.end)
+            }
+        }
         if (whole > line.end) put(Look(letters.attributesAt(line.end), false, false), line.end, whole)
 
         // Formulas drawn in place of their letters; one that cannot be read stays as its letters.
@@ -416,12 +425,13 @@ class MemoDisplay(private val context: Context) {
                 val drawn = MemoLists.shownLabel(marker)
                 val size = size(letters.attributesAt(labelStart))
                 val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).also {
-                    it.textSize = if (marker.kind == MemoLists.Kind.BULLET) Math.round(size * 0.5f).toFloat() else size
+                    // Android's ● is drawn at about half of SF's: 0.9 of the letters gives iOS's dot (half of them in SF).
+                    it.textSize = if (marker.kind == MemoLists.Kind.BULLET) Math.round(size * 0.9f).toFloat() else size
                     if (marker.kind == MemoLists.Kind.NUMBER) it.fontFeatureSettings = "tnum"
                 }
                 val labelWidth = labelPaint.measureText(drawn)
                 val color = (if (marker.quoted) colors.inkSoft else colors.ink).toArgb()
-                put(LabelSpan(drawn, labelPaint, color, labelWidth, if (marker.kind == MemoLists.Kind.BULLET) -size * 0.15f else 0f), labelStart, labelEnd)
+                put(LabelSpan(drawn, labelPaint, color, labelWidth, 0f), labelStart, labelEnd)
                 val column = if (marker.kind == MemoLists.Kind.NUMBER) dp(26f) else level
                 val space = body.measureText(" ")
                 put(Gap(max(space, column - labelWidth)), labelEnd, labelEnd + 1)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -34,6 +35,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -173,7 +175,8 @@ fun DayStrip(items: List<StripItem>, now: Int?, modifier: Modifier = Modifier, h
     val first = 9 * 60f
     val last = 24 * 60f
     val shown = items.filter { it.end > first && it.start < last }
-    Canvas(modifier.fillMaxWidth().height(height).semantics { contentDescription = "9시부터 24시까지 일정 ${shown.size}개" }) {
+    // Clipped as SwiftUI's Canvas is: in the week's 16 dp strip the 18 dp blocks lose their top and bottom edge, as on iOS.
+    Canvas(modifier.fillMaxWidth().height(height).clipToBounds().semantics { contentDescription = "9시부터 24시까지 일정 ${shown.size}개" }) {
         fun x(minutes: Int) = (minutes - first) / (last - first) * size.width
         val mid = size.height / 2
         val unit = 1.dp.toPx()
@@ -203,13 +206,19 @@ fun InkSheet(onDismiss: () -> Unit, full: Boolean = true, content: @Composable C
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { onDismiss() } }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = state, shape = RectangleShape, containerColor = c.paper, contentColor = c.ink,
+        // Across the whole width, as iOS's sheets, not Material's 640 dp column.
+        sheetMaxWidth = Dp.Unspecified,
         dragHandle = {
+            // iOS's grabber: 36 × 5 a few points under the spine, not Material's 22 dp margins.
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Spine()
-                BottomSheetDefaults.DragHandle(color = c.shade)
+                Box(Modifier.padding(vertical = Metrics.spaceXs + 1.dp).size(36.dp, 5.dp).background(c.shade, RoundedCornerShape(50)))
             }
         },
-    ) { content(close) }
+    ) {
+        // iOS's large sheet: up to under the status bar, whatever its rows take.
+        if (full) Column(Modifier.fillMaxHeight()) { content(close) } else content(close)
+    }
 }
 
 /**

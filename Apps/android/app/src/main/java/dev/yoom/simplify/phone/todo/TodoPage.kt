@@ -1,5 +1,7 @@
 package dev.yoom.simplify.phone.todo
 
+import dev.yoom.simplify.phone.PhoneSample
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -31,9 +33,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +41,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,7 +101,6 @@ import dev.yoom.simplify.ui.plainClick
 import dev.yoom.simplify.ui.stepSwipe
 import dev.yoom.simplify.ui.style
 import dev.yoom.simplify.ui.system
-import kotlinx.coroutines.launch
 
 private val BOX_WIDTH = 28.dp
 private val GAP = Metrics.spaceM + 2.dp
@@ -244,6 +242,10 @@ fun TodoPage(app: PhoneApp) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        if (PhoneSample.shot == "import") importing = period(PeriodScope.DAY)
+        if (PhoneSample.shot == "adding") { delay(1000); addingTo = PeriodScope.WEEK }
+    }
     importing?.let { target -> TodoImportSheet(target, app, onDismiss = { importing = null }) }
     passing?.let { (entry, from) -> TodoPassSheet(from, model, onPass = { book.pass(entry, it) }, onDismiss = { passing = null }) }
 }
@@ -267,7 +269,8 @@ private fun GroupHead(title: String, entries: List<TodoEntry>, isFolded: Boolean
     val done = entries.count { it.isDone }
     Row(
         Modifier.fillMaxWidth().background(c.paper).plainClick(role = null, onClick = fold)
-            .padding(start = Metrics.spaceXl, end = Metrics.spaceXl, top = Metrics.spaceL, bottom = Metrics.spaceXs),
+            // iOS's plain List adds about 20 pt over each section head on top of its insets.
+            .padding(start = Metrics.spaceXl, end = Metrics.spaceXl, top = Metrics.spaceL + Metrics.spaceXxl, bottom = Metrics.spaceXs),
         horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -312,7 +315,8 @@ private fun LazyListScope.rows(
                         home = Period(model.selectedDay, scope, model.calendar), toggle = { toggle(entry) }, actions = { menu(entry) })
                 }
             }
-            Hairline(Modifier.padding(start = Metrics.spaceXl))
+            // iOS's list separator: from the title to the trailing inset.
+            Hairline(Modifier.padding(start = TITLE_INSET, end = Metrics.spaceXl))
         }
     }
 }
@@ -516,14 +520,7 @@ private fun SheetHead(title: String, cancel: () -> Unit, action: String, enabled
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InkSheet(onDismiss: () -> Unit, skipHalf: Boolean, content: @Composable (dismiss: () -> Unit) -> Unit) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = skipHalf)
-    val scope = rememberCoroutineScope()
-    val dismiss: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { onDismiss() } }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = Ink.colors.paper,
-        shape = androidx.compose.ui.graphics.RectangleShape) {
-        Spine()
-        content(dismiss)
-    }
+    dev.yoom.simplify.ui.InkSheet(onDismiss, full = skipHalf) { content(it) }
 }
 
 /**

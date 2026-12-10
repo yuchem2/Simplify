@@ -262,8 +262,8 @@ fun PageHeader(leading: @Composable RowScope.() -> Unit, trailing: @Composable R
         horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, content = leading)
-        Spacer(Modifier.weight(0.0001f))
+        // The title takes what the controls leave, so they sit at the trailing edge (iOS's Spacer).
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, content = leading)
         trailing()
     }
 }
