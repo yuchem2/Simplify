@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.yoom.simplify.core.mobile.DayFollow
+import dev.yoom.simplify.core.mobile.EditHistory
 import dev.yoom.simplify.core.mobile.MemoLocks
 import dev.yoom.simplify.core.mobile.MemoSession
 import dev.yoom.simplify.core.period.Period
@@ -135,7 +136,15 @@ class PhoneMemos(private val app: PhoneApp) {
         app.sync.localChanged()
     }
 
-    private fun publish() {
+    /**
+     * How the letters changed since the last publish: by hand ([Step.TYPING], [Step.WORD] for a typed space,
+     * [Step.SINGLE] for the format bar, keys and sheets) and kept for 되돌리기; [Step.RESTORE] is 되돌리기 itself;
+     * null is everything else (another device's words, a chip redrawn), after which the steps kept no longer fit.
+     */
+    private enum class Step { TYPING, WORD, SINGLE, RESTORE }
+
+    private fun publish(step: Step? = null) {
+        val before = text
         text = session.text.copy()
         editorVersion = session.version
         period = session.period
@@ -144,6 +153,45 @@ class PhoneMemos(private val app: PhoneApp) {
         canEdit = session.canEdit
         isDiverged = session.isDiverged
         waitingPeriod = session.waiting?.period
+        if (text != before) when (step) {
+            null -> history.clear()
+            Step.RESTORE -> {}
+            else -> history.record(Snapshot(before, startSelection ?: selection), typing = step != Step.SINGLE,
+                now = System.currentTimeMillis(), endsWord = step == Step.WORD)
+        }
+        startSelection = null
+        canUndo = history.canUndo
+        canRedo = history.canRedo
+    }
+
+    // 되돌리기 · 다시 하기
+
+    private data class Snapshot(val text: AttributedText, val selection: TextRange)
+
+    private val history = EditHistory<Snapshot>()
+
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    /** The selection as the change under way began: kept from its first [beginChange] (or typing) until it is published. */
+    private var startSelection: TextRange? = null
+
+    fun undo() = restore { history.undo(it) }
+
+    fun redo() = restore { history.redo(it) }
+
+    private fun restore(take: (Snapshot) -> Snapshot?) {
+        // A syllable being composed goes in first (as its own typing), so 되돌리기 takes it out whole.
+        beginChange()
+        if (!session.canEdit) return
+        val state = take(Snapshot(session.text.copy(), clamped(selection))) ?: return
+        handle(session.put(state.text.copy()), state.text)
+        selection = state.selection
+        session.bump()
+        publish(Step.RESTORE)
+        caretInTable = isInTableNow
     }
 
     private fun refreshTabs() {
@@ -265,6 +313,7 @@ class PhoneMemos(private val app: PhoneApp) {
     private fun opened() {
         notice = null
         selection = TextRange(0, 0)
+        history.clear()
         session.bump()
         publish()
         refreshTabs()
@@ -280,10 +329,12 @@ class PhoneMemos(private val app: PhoneApp) {
 
     /** The editor's committed letters (never mid-syllable), made from the version it last showed. */
     fun editorTyped(typed: AttributedText, selection: TextRange, basedOn: Int) {
+        if (startSelection == null) startSelection = this.selection
         this.selection = selection
         val change = session.typed(typed, basedOn) ?: return
         handle(change, typed)
-        publish()
+        val word = typed.length > text.length && typed.string.getOrNull(selection.start - 1)?.isWhitespace() == true
+        publish(if (word) Step.WORD else Step.TYPING)
     }
 
     private fun handle(change: MemoSession.Change, typed: AttributedText) {
@@ -308,6 +359,7 @@ class PhoneMemos(private val app: PhoneApp) {
      */
     private fun beginChange() {
         commitEditor?.invoke()
+        if (startSelection == null) startSelection = selection
         if (readWaits) readAfresh()
         if (chipsWait) refreshChips()
     }
@@ -551,7 +603,7 @@ class PhoneMemos(private val app: PhoneApp) {
         selection = after
         // A key that only moves the caret (Tab to the next cell) changes no letter: shown all the same.
         session.bump()
-        publish()
+        publish(Step.SINGLE)
         caretInTable = isInTableNow
         scheduleSave()
         return true
@@ -562,6 +614,7 @@ class PhoneMemos(private val app: PhoneApp) {
     /** The editor's caret moved (no syllable being composed). */
     fun caretMoved(range: TextRange) {
         selection = range
+        startSelection = null
         caretInTable = isInTableNow
     }
 
@@ -669,6 +722,7 @@ class PhoneMemos(private val app: PhoneApp) {
 
     fun pick(range: TextRange) {
         selection = range
+        startSelection = null
         selectionRequest++
     }
 
@@ -803,7 +857,7 @@ class PhoneMemos(private val app: PhoneApp) {
             handle(session.textChanged(), new)
         }
         session.bump()
-        publish()
+        publish(Step.SINGLE)
     }
 
     // Tables

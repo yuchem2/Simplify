@@ -72,11 +72,15 @@ import dev.yoom.simplify.ui.tint
 /**
  * The bar over the keyboard (Swift's `FormatBar`), in the Mac's 서식 menu's order and words, scrolling
  * sideways: letters (굵게 … 수식 … 형광펜), lines (문단 모양 · 목록 · 정렬 · 서식 지우기), what goes in
- * (할 일 칩, 표, 첨부), then 찾기. A key is [Key] (one change) or [MenuKey] (a choice).
+ * (할 일 칩, 표, 첨부), then 찾기; 되돌리기 · 다시 하기 before them all. A key is [Key] (one change) or [MenuKey] (a choice).
  */
 @Composable
 fun FormatBar(memos: PhoneMemos, find: () -> Unit, link: () -> Unit, photos: () -> Unit, files: () -> Unit, todo: () -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Metrics.spaceS), verticalAlignment = Alignment.CenterVertically) {
+        // 되돌리기 · 다시 하기 first, as iOS's undo keys on the keyboard's bar.
+        Key(glyph = Glyph.UNDO, label = "되돌리기", enabled = memos.canUndo) { memos.undo() }
+        Key(glyph = Glyph.REDO, label = "다시 하기", enabled = memos.canRedo) { memos.redo() }
+        Rule()
         // Letters.
         Key("B", "굵게", memos.isOn { it.bold }, weight = FontWeight.W700) { memos.toggle({ it.bold }) { a, on -> a.copy(bold = on) } }
         Key("I", "기울임", memos.isOn { it.italic }, style = FontStyle.Italic) { memos.toggle({ it.italic }) { a, on -> a.copy(italic = on) } }
@@ -184,9 +188,10 @@ private fun Rule() = Box(Modifier.padding(horizontal = Metrics.spaceXs).width(Me
 private fun Face(
     text: String = "", glyph: Glyph? = null, on: Boolean, modifier: Modifier = Modifier, color: Color? = null, ground: Color? = null,
     weight: FontWeight = FontWeight.W600, style: FontStyle = FontStyle.Normal, decoration: TextDecoration? = null, family: FontFamily? = null,
+    enabled: Boolean = true,
 ) {
     val c = Ink.colors
-    val tint = if (on) c.onInk else color ?: c.ink
+    val tint = if (!enabled) c.inkFaint else if (on) c.onInk else color ?: c.ink
     Box(modifier.size(40.dp, 34.dp).background(if (on) c.ink else ground ?: Color.Transparent), contentAlignment = Alignment.Center) {
         if (glyph != null) GlyphView(glyph, tint)
         else Text(text, style = system(15f, weight).copy(fontStyle = style, textDecoration = decoration, fontFamily = family), color = tint)
@@ -196,11 +201,11 @@ private fun Face(
 @Composable
 private fun Key(
     text: String = "", label: String, on: Boolean = false, glyph: Glyph? = null, weight: FontWeight = FontWeight.W600,
-    style: FontStyle = FontStyle.Normal, decoration: TextDecoration? = null, family: FontFamily? = null, action: () -> Unit,
+    style: FontStyle = FontStyle.Normal, decoration: TextDecoration? = null, family: FontFamily? = null, enabled: Boolean = true, action: () -> Unit,
 ) {
     Face(text, glyph, on, Modifier
-        .combinedClickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = action)
-        .semantics { contentDescription = label; selected = on }, weight = weight, style = style, decoration = decoration, family = family)
+        .combinedClickable(remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Button, onClick = action)
+        .semantics { contentDescription = label; selected = on }, weight = weight, style = style, decoration = decoration, family = family, enabled = enabled)
 }
 
 @Composable
@@ -292,7 +297,7 @@ fun Field(value: String, onChange: (String) -> Unit, placeholder: String, modifi
 }
 
 /** The bar's pictures, drawn in ink lines as the tab bar's are. */
-enum class Glyph { LINK, HIGHLIGHTER, LIST, ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT, ERASER, SQUARE, CHECKLIST, CLOCK, NEXT_CELL, TABLE, CLIP, FIND, UP, DOWN, SWAP, CLOSE }
+enum class Glyph { UNDO, REDO, LINK, HIGHLIGHTER, LIST, ALIGN_LEFT, ALIGN_CENTER, ALIGN_RIGHT, ERASER, SQUARE, CHECKLIST, CLOCK, NEXT_CELL, TABLE, CLIP, FIND, UP, DOWN, SWAP, CLOSE }
 
 @Composable
 fun GlyphView(glyph: Glyph, tint: Color, size: androidx.compose.ui.unit.Dp = 18.dp) {
@@ -309,6 +314,15 @@ private fun DrawScope.drawGlyph(glyph: Glyph, tint: Color) {
         if (close) close()
     }, tint, style = stroke)
     when (glyph) {
+        // A hooked arrow: back to the left (되돌리기), or on to the right (다시 하기).
+        Glyph.UNDO -> {
+            path(8f to 5f, 4f to 9f, 8f to 13f); line(4f, 9f, 14.5f, 9f)
+            drawArc(tint, -90f, 180f, false, p(10f, 9f), Size(9 * s, 9 * s), style = stroke); line(14.5f, 18f, 9f, 18f)
+        }
+        Glyph.REDO -> {
+            path(16f to 5f, 20f to 9f, 16f to 13f); line(20f, 9f, 9.5f, 9f)
+            drawArc(tint, 90f, 180f, false, p(5f, 9f), Size(9 * s, 9 * s), style = stroke); line(9.5f, 18f, 15f, 18f)
+        }
         Glyph.LINK -> {
             drawRoundRect(tint, p(3f, 8.5f), Size(10 * s, 7 * s), androidx.compose.ui.geometry.CornerRadius(3.5f * s), style = stroke)
             drawRoundRect(tint, p(11f, 8.5f), Size(10 * s, 7 * s), androidx.compose.ui.geometry.CornerRadius(3.5f * s), style = stroke)
