@@ -54,6 +54,9 @@ class TodoBook(private val app: PhoneApp) {
 
     fun pass(entry: TodoEntry, target: Period) = change { Todos.pass(entry, target, store) }
 
+    /** A row dragged to [index] of [period]'s list (the wide screen's panel). */
+    fun move(entry: TodoEntry, index: Int, period: Period) = change { Todos.move(entry, index, period, store) }
+
     /** 잇기: [todos] show in [period] too; each memo [lines] becomes a new ToDo there and a chip in its memo. */
     fun bring(todos: List<UUID>, lines: List<Memos.FoundLine>, period: Period) = change(touchesMemos = lines.isNotEmpty()) {
         todos.forEach { Todos.link(it, period, store) }

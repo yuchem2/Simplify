@@ -234,6 +234,13 @@ class PhoneMemos(private val app: PhoneApp) {
         localChanged()
     }
 
+    /** A tab or header dragged to [index] among its period's memos (the wide screen's panel; `Memos.move`). */
+    fun moveTo(id: UUID, index: Int) {
+        if (!io { Memos.move(id, index, store) }) return
+        refreshTabs()
+        localChanged()
+    }
+
     fun canMove(id: UUID): Boolean = io { session.canMove(id) }
 
     /** 메모 지우기 asks first, as the Mac's: a memo with words, or one that cannot be read. */

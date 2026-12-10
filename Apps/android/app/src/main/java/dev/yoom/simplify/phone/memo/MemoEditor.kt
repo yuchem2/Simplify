@@ -54,6 +54,8 @@ fun MemoEditor(
     onOpenCard: (MemoAttachments.Ref) -> Unit,
     onOpenLink: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** False in the wide screen's panel, whose own padding stands round the letters (the iPad's `inset: 0`). */
+    inset: Boolean = true,
 ) {
     val colors = Ink.colors
     AndroidView(
@@ -65,6 +67,7 @@ fun MemoEditor(
             view.onOpenCard = onOpenCard
             view.onOpenLink = onOpenLink
             view.hint = placeholder
+            if (!inset) view.setPadding(0, 0, 0, 0)
             view.use(colors)
             view.setReading(!writing || !memos.canEdit || memos.isUnreadable)
             view.show(memos.editorVersion)

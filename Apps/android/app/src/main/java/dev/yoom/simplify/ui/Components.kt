@@ -82,6 +82,8 @@ fun <T> SegmentedTabs(
     textSize: Float = TextStyleToken.body.size,
     disabled: Set<T> = emptySet(),
     shape: Shape = RectangleShape,
+    /** Segments with a pencil after their label (the panel's scopes that hold a memo). */
+    marked: Set<T> = emptySet(),
 ) {
     val c = Ink.colors
     // Only the wide screen's top bar rounds them (`MainBarControls.titleBarRadius`); the ends' fills follow the corners.
@@ -97,12 +99,15 @@ fun <T> SegmentedTabs(
                     .height(28.dp)
                     .background(if (isOn) c.selection else if (pressed && enabled) c.hover else c.paper)
                     .clickable(source, null, enabled = enabled, role = Role.Tab) { onSelect(value) }
-                    .semantics { selected = isOn }
+                    .semantics { selected = isOn; if (value in marked) stateDescription = "메모 있음" }
                     .padding(horizontal = Metrics.spaceL),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, style = system(textSize, if (isOn) FontWeight.W600 else FontWeight.W400),
-                    color = if (isOn) c.onInk else if (enabled) c.ink else c.inkFaint, maxLines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, style = system(textSize, if (isOn) FontWeight.W600 else FontWeight.W400),
+                        color = if (isOn) c.onInk else if (enabled) c.ink else c.inkFaint, maxLines = 1)
+                    if (value in marked) Glyph(GlyphKind.PENCIL, if (isOn) c.onInk else c.inkSoft, 11.dp)
+                }
             }
         }
     }
