@@ -230,10 +230,10 @@ struct TodoPage: View {
     @ViewBuilder
     private func addLine(_ scope: PeriodScope) -> some View {
         HStack(spacing: TodoRow.gap) {
-            Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(.inkFaint)
+            Image(systemName: "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(.inkSoft)
                 .frame(width: TodoRow.boxWidth)
             if addingTo == scope {
-                TextField("", text: $newTitle, prompt: Text("할 일 추가").foregroundStyle(Color.inkFaint))
+                TextField("", text: $newTitle, prompt: Text("할 일 추가").foregroundStyle(Color.inkSoft))
                     .font(.system(size: 14))
                     .focused($focus, equals: scope)
                     .submitLabel(.done)
@@ -242,7 +242,7 @@ struct TodoPage: View {
                     Button("추가") { add(to: scope) }.buttonStyle(DrawnButtonStyle(.primary))
                 }
             } else {
-                Text("할 일 추가").font(.system(size: 14)).foregroundStyle(.inkFaint)
+                Text("할 일 추가").font(.system(size: 14)).foregroundStyle(.inkSoft)
                 Spacer(minLength: 0)
             }
         }
@@ -373,7 +373,7 @@ private struct TodoImportSheet: View {
                     ForEach(lines.indices, id: \.self) { index in
                         let found = lines[index]
                         let place = TodoNames.long(found.period, now: model.today).components(separatedBy: " · ")[0]
-                        row(lineKey(found), title: found.line.text, detail: found.name.map { "\(place) · \($0)" } ?? "\(place) 메모")
+                        row(lineKey(found), title: found.line.title, detail: found.name.map { "\(place) · \($0)" } ?? "\(place) 메모")
                     }
                 }
                 .padding(.bottom, Metrics.spaceXxxl)
