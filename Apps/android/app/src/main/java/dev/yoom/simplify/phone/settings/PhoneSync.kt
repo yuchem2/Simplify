@@ -8,4 +8,7 @@ class PhoneSync(private val app: PhoneApp) {
     fun resumed() {}
 
     fun paused() {}
+
+    /** Something here changed memos, ToDos or a synced setting: push after a short wait. */
+    fun localChanged() {}
 }
