@@ -381,10 +381,10 @@ fun EventDetailSheet(occurrence: EventOccurrence, app: PhoneApp, onDismiss: () -
     }
 }
 
-private enum class FactIcon { CLOCK, REPEAT, CALENDAR, PLACE, LOCK }
+internal enum class FactIcon { CLOCK, REPEAT, CALENDAR, PLACE, LOCK }
 
 @Composable
-private fun Fact(icon: FactIcon, text: String, soft: String? = null) {
+internal fun Fact(icon: FactIcon, text: String, soft: String? = null) {
     val c = Ink.colors
     Row(horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
         Box(Modifier.width(14.dp).padding(top = 5.dp), contentAlignment = Alignment.Center) { FactGlyph(icon, c.inkSoft) }
@@ -397,7 +397,7 @@ private fun Fact(icon: FactIcon, text: String, soft: String? = null) {
 
 /** Small line pictures in place of the SF Symbols beside the facts. */
 @Composable
-private fun FactGlyph(icon: FactIcon, color: Color) {
+internal fun FactGlyph(icon: FactIcon, color: Color) {
     Canvas(Modifier.size(11.dp)) {
         val s = size.width
         val stroke = Stroke(1.2.dp.toPx())
@@ -446,7 +446,7 @@ fun UnsentListSheet(app: PhoneApp, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun UnsentRow(write: PendingWrite, app: PhoneApp) {
+internal fun UnsentRow(write: PendingWrite, app: PhoneApp) {
     val calendars = app.calendars
     val c = Ink.colors
     val source = calendars.sources[write.calendar.sourceID]

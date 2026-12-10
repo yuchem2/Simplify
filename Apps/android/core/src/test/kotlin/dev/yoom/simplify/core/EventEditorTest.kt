@@ -108,6 +108,19 @@ class EventEditorTest {
         assertEquals("반복 횟수는 1–999회로 적어 주세요.", editor.problem)
     }
 
+    @Test fun repeatChangedAndFirstOccurrence() {
+        val event = weekly()
+        val first = occurrence(event, kst(12, 2, 10), kst(12, 2, 11))
+        val later = occurrence(event, kst(12, 9, 10), kst(12, 9, 11))
+        assertTrue(EventEditor.isFirstOccurrence(first, event, seoul))
+        assertFalse(EventEditor.isFirstOccurrence(later, event, seoul))
+        val editor = EventEditor.editing(later, event, seoul)
+        editor.fields = editor.fields.copy(title = "회의")
+        assertFalse(editor.repeatChanged)
+        editor.setEndKind(EndKind.COUNT)
+        assertTrue(editor.repeatChanged)
+    }
+
     @Test fun endKindStartsAMonthLater() {
         val editor = EventEditor.new(kst(12, 9), "s", seoul, now = kst(12, 9, 9))
         editor.fields = editor.fields.copy(title = "운동", repeatChoice = RepeatChoice.DAILY)
