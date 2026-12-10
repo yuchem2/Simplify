@@ -47,8 +47,9 @@ import dev.yoom.simplify.ui.TextStyleToken
 import dev.yoom.simplify.ui.longDay
 import dev.yoom.simplify.ui.style
 import dev.yoom.simplify.ui.system
-import dev.yoom.simplify.wide.Placeholder
 import dev.yoom.simplify.wide.WideModel
+import dev.yoom.simplify.wide.panel.DayEvents
+import dev.yoom.simplify.wide.panel.WeekEvents
 import dev.yoom.simplify.wide.event.EventAnchor
 import dev.yoom.simplify.wide.event.eventAnchor
 import dev.yoom.simplify.wide.event.newEvent
@@ -78,9 +79,7 @@ fun WideCalendar(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier) 
             DrawnButton("추가", { wide.newEvent(wide.selectedDay, calendars) }, kind = ButtonKind.Text, enabled = calendars.writableSources.isNotEmpty())
         }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = Metrics.spaceXxl)) {
-            // shortcut: the list is the panel's (Swift's `DayEvents` / `WeekEvents` in DayPanel.swift, rows anchored
-            // `EventAnchor.Place.PANEL` / `WEEK`); A4-b's wide/panel draws it. Upgrade: call those here once merged.
-            Placeholder(if (range == null) "DayEvents (A4-b)" else "WeekEvents (A4-b)")
+            if (range == null) DayEvents(app, wide, wide.selectedDay, "이날은 일정이 없어요.") else WeekEvents(app, wide, range)
         }
     }
 }

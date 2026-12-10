@@ -79,6 +79,7 @@ import dev.yoom.simplify.wide.WideModel
 import dev.yoom.simplify.wide.event.EventAnchor
 import dev.yoom.simplify.wide.event.eventAnchor
 import dev.yoom.simplify.wide.event.newEvent
+import dev.yoom.simplify.wide.calendar.movesEvent
 import dev.yoom.simplify.wide.event.openEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -308,7 +309,7 @@ private fun PanelDayStrip(calendars: CalendarController, day: Instant, isToday: 
 
 /** The chosen day's events: all-day first, then by time, each with its calendar; on today a now line between what is over and what is to come. */
 @Composable
-private fun DayEvents(app: PhoneApp, wide: WideModel, day: Instant, empty: String) {
+internal fun DayEvents(app: PhoneApp, wide: WideModel, day: Instant, empty: String) {
     val c = Ink.colors
     val slots = app.calendars.slots[day].orEmpty()
     if (slots.isEmpty()) {
@@ -336,7 +337,8 @@ private fun DayEventRow(app: PhoneApp, wide: WideModel, slot: OccurrenceBuilder.
     val anchor = EventAnchor.row(occurrence.id, day, EventAnchor.Place.PANEL)
     val lift = with(LocalDensity.current) { MARK_LIFT.roundToPx() }
     Row(
-        Modifier.fillMaxWidth().pickedEvent(app, wide, occurrence, day, anchor).padding(vertical = Metrics.spaceXs),
+        // After the tap, or the tap swallows the long press that lifts the row.
+        Modifier.fillMaxWidth().pickedEvent(app, wide, occurrence, day, anchor).movesEvent(occurrence, day, app.calendars).padding(vertical = Metrics.spaceXs),
         horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM),
     ) {
         Text(DayPanelText.eventLabel(slot, day, wide.calendar), Modifier.width(58.dp).alignBy(FirstBaseline), style = TextStyleToken.meta.style,
@@ -406,9 +408,9 @@ private fun NowLine(time: String) {
     }
 }
 
-/** The week's events grouped by day, from its first day to its last. */
+/** The week's (or, beside a wide panel, the month's) events grouped by day, from its first day to its last. */
 @Composable
-private fun WeekEvents(app: PhoneApp, wide: WideModel, week: Period) {
+internal fun WeekEvents(app: PhoneApp, wide: WideModel, week: Period) {
     val c = Ink.colors
     val calendars = app.calendars
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.spaceS)) {
