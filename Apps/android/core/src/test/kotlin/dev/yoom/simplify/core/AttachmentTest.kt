@@ -7,6 +7,11 @@ import dev.yoom.simplify.core.store.MemoAttachments.Ref
 import dev.yoom.simplify.core.store.MemoAttrs
 import dev.yoom.simplify.core.store.MemoChips
 import dev.yoom.simplify.core.store.MemoText
+import dev.yoom.simplify.core.store.Memos
+import dev.yoom.simplify.core.store.MemoryDiaryStore
+import dev.yoom.simplify.core.period.Period
+import dev.yoom.simplify.core.period.PeriodScope
+import dev.yoom.simplify.core.calendar.swiftDate
 import dev.yoom.simplify.core.sync.AttachmentSync
 import dev.yoom.simplify.core.sync.DriveSyncStore
 import java.io.File
@@ -21,7 +26,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Port of AttachmentTests.swift. Skipped: aDeletedMemosAttachmentIsSweptAway (SwiftData store).
+ * Port of AttachmentTests.swift; aDeletedMemosAttachmentIsSweptAway runs over [MemoryDiaryStore].
  * aPassCopiesBothWaysAndCarriesMarks runs through [MemorySyncStore] (FolderSyncStore is not ported).
  */
 class AttachmentTest {
@@ -165,6 +170,24 @@ class AttachmentTest {
     }
 
     // Between devices
+
+    @Test fun aDeletedMemosAttachmentIsSweptAway() = inTemp { root ->
+        val diary = MemoryDiaryStore()
+        val store = AttachmentStore(root)
+        val gone = store.add("x".toByteArray(), "a.pdf")
+        val kept = store.add("y".toByteArray(), "b.pdf")
+        val period = Period(swiftDate(800_000_000.0), PeriodScope.DAY, PeriodTest.calendar("UTC"))
+        val note = Memos.saveFirst(AttributedText("첨부\n").also { it.append(attachment(gone.value)) }, period, diary)!!
+        val second = Memos.create(period, diary)
+        Memos.save(attachment(kept.value), second.id, diary)
+        assertEquals(setOf(gone.id, kept.id), Memos.attachmentsInUse(diary)?.keys)
+        Memos.delete(note.id, diary)
+        val inUse = Memos.attachmentsInUse(diary)?.keys
+        assertEquals(setOf(kept.id), inUse)
+        assertTrue(store.sweep(inUse, "A").isEmpty())
+        assertEquals(setOf(gone.id), store.sweep(inUse, "B"))
+        assertTrue(!store.exists(gone) && store.exists(kept))
+    }
 
     @Test fun usedFilesGoUpAndComeDown() {
         val plan = AttachmentSync.plan(setOf(id, other), setOf(id), emptySet(), setOf(other), emptySet())

@@ -10,6 +10,8 @@ import dev.yoom.simplify.core.store.MemoText
 import dev.yoom.simplify.core.store.MemoTodo
 import dev.yoom.simplify.core.store.MemoTodoLines
 import dev.yoom.simplify.core.store.Todos
+import dev.yoom.simplify.core.store.MemoryDiaryStore
+import dev.yoom.simplify.core.store.PeriodRef
 import dev.yoom.simplify.core.store.TextRange
 import dev.yoom.simplify.core.store.swiftString
 import java.util.UUID
@@ -20,18 +22,148 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Port of TodoTests.swift, its memo and period cases. Skipped (SwiftData store):
- * versionOneFileOpensAsVersionTwo, oneTickShowsEverywhereItIsLinked, renameAndLabelChangeTheOneTodo,
- * passingMovesTheHomeOrTheLink, remainingCountsUnfinishedPerPeriod, monthTallyCountsDaysWeeksAndMonthOnce,
- * importListAndSearch; movingARowSlotsItBetweenItsNeighbours keeps only its `Todos.order` lines.
+ * Port of TodoTests.swift, the store cases over [MemoryDiaryStore]. Skipped: versionOneFileOpensAsVersionTwo
+ * (SwiftData migration, Android has no older store).
  */
 class TodoTest {
     private val cal = PeriodTest.calendar()
+    private val store = MemoryDiaryStore()
+
+    private fun day(d: Int, month: Int = 11) = Period(PeriodTest.date(2026, month, d), PeriodScope.DAY, cal)
+
+    @Test fun oneTickShowsEverywhereItIsLinked() {
+        val week = Period(day(2).start, PeriodScope.WEEK, cal)
+        val todo = Todos.add("워크숍 숙소 확인", week, store = store)!!
+        assertTrue(Todos.link(todo.id, day(2), store))
+        assertTrue(!Todos.link(todo.id, day(2), store), "a second link to the same day adds nothing")
+        assertTrue(!Todos.link(todo.id, week, store), "its own period is not linked again")
+
+        val linked = Todos.entries(day(2), store).first()
+        assertTrue(linked.isLink)
+        assertEquals(listOf(PeriodRef(week)), linked.elsewhere)
+        Todos.setDone(linked.todoID, true, store)
+        assertEquals(true, Todos.entries(week, store).first().isDone)
+        assertEquals(listOf(PeriodRef(day(2))), Todos.entries(week, store).first().elsewhere)
+
+        // ⌫ on the link only leaves that day.
+        Todos.remove(linked, store)
+        assertTrue(Todos.entries(day(2), store).isEmpty())
+        assertEquals(1, Todos.entries(week, store).size)
+
+        // ⌫ on its own row deletes it and its links.
+        Todos.link(todo.id, day(3), store)
+        Todos.remove(Todos.entries(week, store).first(), store)
+        assertTrue(Todos.entries(day(3), store).isEmpty())
+        assertTrue(store.links().isEmpty())
+    }
+
+    @Test fun renameAndLabelChangeTheOneTodo() {
+        val todo = Todos.add("분기 리포트", day(2), store = store)!!
+        Todos.link(todo.id, day(5), store)
+        Todos.rename(todo.id, "  분기 리포트 초안  ", store)
+        Todos.rename(todo.id, "   ", store)
+        Todos.setLabel(todo.id, Palette.RED, store)
+        val row = Todos.entries(day(5), store).first()
+        assertEquals("분기 리포트 초안", row.title)
+        assertEquals(Palette.RED, row.label)
+        assertNull(Todos.add("  ", day(2), store = store))
+    }
+
+    // 넘기기
+
+    @Test fun passingMovesTheHomeOrTheLink() {
+        val month = Period(day(2).start, PeriodScope.MONTH, cal)
+        val todo = Todos.add("견적서 회신", day(2), store = store)!!
+        Todos.add("이미 있는 일", day(3), store = store)
+
+        Todos.pass(Todos.entries(day(2), store).first(), day(3), store)
+        assertTrue(Todos.entries(day(2), store).isEmpty())
+        assertEquals(listOf("이미 있는 일", "견적서 회신"), Todos.entries(day(3), store).map { it.title }, "lands at the end")
+        assertEquals(day(3).key, Todos.item(todo.id, store)?.periodKey)
+
+        // A link moves on its own; the home stays.
+        Todos.link(todo.id, month, store)
+        val link = Todos.entries(month, store).first()
+        Todos.pass(link, day(4), store)
+        assertTrue(Todos.entries(month, store).isEmpty())
+        assertEquals(true, Todos.entries(day(4), store).first().isLink)
+        assertEquals(day(3).key, Todos.item(todo.id, store)?.periodKey)
+
+        // Passing the home where a link already is: the link gives way, nothing doubles.
+        Todos.pass(Todos.entries(day(3), store).last(), day(4), store)
+        val there = Todos.entries(day(4), store)
+        assertEquals(1, there.size)
+        assertEquals(false, there.first().isLink)
+        assertTrue(store.links().isEmpty())
+
+        // A link passed to the period it already sits in stays.
+        val week = Period(day(4).start, PeriodScope.WEEK, cal)
+        Todos.link(todo.id, week, store)
+        Todos.pass(Todos.entries(week, store).first(), week, store)
+        assertEquals(true, Todos.entries(week, store).first().isLink)
+    }
+
+    // Order
 
     @Test fun movingARowSlotsItBetweenItsNeighbours() {
+        for (title in listOf("가", "나", "다", "라")) Todos.add(title, day(2), store = store)
+        var rows = Todos.entries(day(2), store)
+        Todos.move(rows[3], 1, day(2), store)
+        rows = Todos.entries(day(2), store)
+        assertEquals(listOf("가", "라", "나", "다"), rows.map { it.title })
+        assertEquals(1.5, rows[1].order)
+        Todos.move(rows[0], 4, day(2), store)
+        assertEquals(listOf("라", "나", "다", "가"), Todos.entries(day(2), store).map { it.title })
+        // Links share the order space with the day's own rows.
+        val other = Todos.add("이은 일", day(9), store = store)!!
+        Todos.link(other.id, day(2), store)
+        rows = Todos.entries(day(2), store)
+        Todos.move(rows[4], 0, day(2), store)
+        assertEquals("이은 일", Todos.entries(day(2), store).first().title)
         assertEquals(1.0, Todos.order(null, null))
         assertEquals(0.0, Todos.order(null, 1.0))
-        assertEquals(1.5, Todos.order(1.0, 2.0))
+    }
+
+    // Counts
+
+    @Test fun remainingCountsUnfinishedPerPeriod() {
+        val week = Period(day(2).start, PeriodScope.WEEK, cal)
+        val a = Todos.add("가", day(2), store = store)!!
+        Todos.add("나", day(2), store = store)
+        val c = Todos.add("다", week, store = store)!!
+        Todos.link(c.id, day(2), store)
+        Todos.setDone(a.id, true, store)
+        val counts = Todos.remaining(store)
+        assertEquals(2, counts[day(2).key])
+        assertEquals(1, counts[week.key])
+        assertNull(counts[day(3).key])
+    }
+
+    @Test fun monthTallyCountsDaysWeeksAndMonthOnce() {
+        val november = Period(day(2).start, PeriodScope.MONTH, cal)
+        val first = Todos.add("월간", november, store = store)!!
+        Todos.link(first.id, day(2), store)
+        Todos.add("주간", Period(day(2).start, PeriodScope.WEEK, cal), store = store)
+        val done = Todos.add("하루", day(20), store = store)!!
+        Todos.setDone(done.id, true, store)
+        // 2026-11-29 (Sunday) starts a week named after November; 10-25 starts one named after October.
+        Todos.add("10월 주", Period(day(31, month = 10).start, PeriodScope.WEEK, cal), store = store)
+        Todos.add("다른 달", day(1, month = 12), store = store)
+        assertEquals(1 to 3, Todos.tally(november, store))
+    }
+
+    @Test fun importListAndSearch() {
+        Todos.add("여기 있는 일", day(2), store = store)
+        Todos.add("워크숍 숙소 확인", day(1), store = store)
+        val done = Todos.add("워크숍 명단 회신", day(1), store = store)!!
+        Todos.setDone(done.id, true, store)
+        assertEquals(listOf("워크숍 숙소 확인"), Todos.open(day(2), store).map { it.title })
+        assertEquals(listOf("워크숍 숙소 확인", "워크숍 명단 회신"), Todos.search("워크숍", store = store).map { it.title })
+        assertTrue(Todos.search("", store = store).first().id != done.id)
+        // Kotlin only: case and accents do not matter, and a part of a syllable is no match.
+        Todos.add("Café Plan", day(1), store = store)
+        assertEquals(listOf("Café Plan"), Todos.search("cafe", store = store).map { it.title })
+        assertTrue(Todos.search("쇼", store = store).isEmpty())
     }
 
     @Test fun todoLinesAreFound() {
