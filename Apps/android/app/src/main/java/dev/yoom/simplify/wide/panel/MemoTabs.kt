@@ -167,7 +167,7 @@ internal fun MemoSection(
         TabsRow(memos, memo, tabs)
         // Clipped: the editor's table grid is drawn past its view's edges while it scrolls.
         Box(modifier.fillMaxWidth().height(height).clipToBounds()) {
-            MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false)
+            MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, backEnds = !app.wide.isModalOpen)
         }
     } else {
         // To the panel's foot, as 하나씩's memo is, and scrolled inside: the events and ToDos stay put.
@@ -345,7 +345,7 @@ private fun AllMemos(
                 Column(Modifier.fillMaxWidth().reorderItem(reorder, tab.id), verticalArrangement = Arrangement.spacedBy(Metrics.spaceXs)) {
                     TabLabel(memos, memo, tab, tab.id == memos.noteID, header, isHeader = true, index, ids, reorder)
                     if (tab.id == memos.noteID) {
-                        MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, fitsText = true)
+                        MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, fitsText = true, backEnds = !app.wide.isModalOpen)
                     } else {
                         StoredMemo(app, tab.id) {
                             memo.select(tab.id)

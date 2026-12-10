@@ -125,6 +125,8 @@ fun MemoPage(app: PhoneApp) {
 internal fun MemoBox(
     app: PhoneApp, model: PhoneModel, writing: Boolean, setWriting: (Boolean) -> Unit, finding: Boolean, setFinding: (Boolean) -> Unit,
     period: Period = model.period, showsTabs: Boolean = true, fitsText: Boolean = false,
+    /** Off while something over the box (the wide screen's settings or event popover) takes Back first. */
+    backEnds: Boolean = true,
 ) {
     val memos = app.memos
     val context = LocalContext.current
@@ -155,7 +157,7 @@ internal fun MemoBox(
     }
 
     // Back with the editor open (the keyboard already away) ends writing before it would leave the tab.
-    BackHandler(enabled = showsEditor) { endEditing() }
+    BackHandler(enabled = showsEditor && backEnds) { endEditing() }
     var wasShowing by remember { mutableStateOf(false) }
     LaunchedEffect(showsEditor) {
         model.isEditingMemo = showsEditor
