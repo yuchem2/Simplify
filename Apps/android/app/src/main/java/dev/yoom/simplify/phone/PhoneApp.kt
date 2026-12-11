@@ -12,6 +12,8 @@ import dev.yoom.simplify.wide.WideModel
 import androidx.compose.runtime.snapshotFlow
 import dev.yoom.simplify.widget.SimplifyWidgets
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -39,7 +41,9 @@ class PhoneApp(val services: AppServices, now: Instant = Instant.now()) {
 
     init {
         // Memos, ToDos and a sync pass all move the diary revision: the home-screen widgets read again.
-        scope.launch { snapshotFlow { model.diaryRevision }.drop(1).collect { SimplifyWidgets.refresh(services.app) } }
+        // Typing saves often; a second's quiet is enough, and going to the background refreshes anyway.
+        @OptIn(FlowPreview::class)
+        scope.launch { snapshotFlow { model.diaryRevision }.drop(1).debounce(1000).collect { SimplifyWidgets.refresh(services.app) } }
     }
 
     /** The activity is in front (between [resumed] and [paused]). */

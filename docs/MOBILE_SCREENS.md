@@ -157,6 +157,7 @@ iPhone 앱의 화면, 이동, 밀기 규칙, 상태, 위젯, 링크를 정해요
   - 사각 · 일정: 3pt 왼쪽 선, 첫 줄 "14:00 디자인 리뷰"(한 줄), 둘째 줄 "업무 · 3층 회의실"(캘린더 이름 · 장소). 시스템이 한 색으로 칠하므로 어느 캘린더인지는 이름으로 알려요.
   - 사각 · 할 일: "할 일 1/3", 아래에 상자 목록
 - 할 일 체크는 Mac과 같은 `ToggleTodoIntent`. 위젯이 공유 저장소(App Group)에 바로 쓰고, 앱은 앞으로 나올 때 다시 읽어요.
+- Android(Glance, `app/.../widget/`): 홈 화면 위젯 여섯 개 — 위 표의 다섯과, 위젯 편집 설정 대신 따로 둔 `이번 달 · 달력만`. 잠금 화면 위젯은 없어요. 위젯은 앱과 같은 프로세스에서 같은 Room 저장소를 읽고(`WidgetStore.load`), 네트워크는 쓰지 않아요. 할 일 체크는 저장소에 바로 쓰고 켜 있는 앱에 다시 읽으라고 알려요. 다시 그리는 때: 앱 데이터가 바뀔 때(메모 입력은 1초 멈춘 뒤), 앱이 뒤로 갈 때, 일정 목록을 새로 읽은 뒤, 시각·시간대가 바뀔 때, 그리고 내용이 저절로 바뀌는 다음 순간(일정 시작·끝, 늦어도 자정, `WidgetContent.nextChange`)에 정확하지 않은 알람으로. 고운바탕 대신 시스템 세리프, 일정 표시는 무늬를 켜도 색 네모만이에요(Glance는 모양을 그리지 못해요).
 
 ## 5. 링크
 
@@ -220,7 +221,7 @@ iPhone 앱의 화면, 이동, 밀기 규칙, 상태, 위젯, 링크를 정해요
 | 할 일 메뉴 | 길게 누르기: `이름 고치기` · `색` › · `넘기기` › · `지우기`(이어 온 줄은 `이 칸에서 빼기`). 넘기기 후보는 Mac과 같은 `TodoNames.passTargets` + `다른 날짜…` | `contextMenu`(색은 `Picker(.menu)`, 넘기기는 `Menu`), 이름 고치기는 그 줄을 `TextField`로(`@FocusState` Bool), 다른 날짜는 `.sheet`(`TodoPassSheet`, `InkDatePicker`) | `combinedClickable(onLongClick)` + `DropdownMenu`, 이름 고치기는 그 줄의 `BasicTextField`, 다른 날짜는 `ModalBottomSheet` |
 | 할 일 키보드 내리기 | 입력 칸 밖을 누르거나 밀기·스크롤하면 포커스 해제, 쓴 글자는 남김 | 페이지에 `simultaneousGesture(SpatialTapGesture)`(입력 칸 frame은 거름), 고른 날 바뀔 때 `@FocusState` 해제, 목록 `.scrollDismissesKeyboard(.immediately)` | `LocalFocusManager.clearFocus()`를 같은 곳에서, 목록 스크롤 시작 때도 |
 | 동기화 저장소 | 기기마다 하나 골라요, 같은 것을 골라야 보여요 | iCloud Drive 폴더(문서 고르기, 보안 범위 북마크) | Google Drive만 |
-| 위젯 | 선 없음, 면 밝기, 둥근 마스크 | WidgetKit | Glance |
+| 위젯 | 선 없음, 면 밝기, 둥근 마스크 | WidgetKit(홈·잠금 화면, 큰 위젯 모양은 위젯 편집 설정) | Glance 1.2(홈 화면만, 큰 위젯 두 모양은 위젯 둘) |
 | 링크 | 5장 형식 | URL scheme `simplify` | intent filter `simplify://` |
 
 ## 8. iPad와 넓은 화면

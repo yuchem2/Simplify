@@ -14,6 +14,10 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    buildTypes {
+        // The debug key's SHA-1 is the one the Google Cloud Android OAuth client lists (scripts/install-android.sh).
+        release { signingConfig = signingConfigs.getByName("debug") }
+    }
     buildFeatures {
         compose = true
         // BuildConfig.DEBUG turns on the screenshot sample (PhoneSample) in debug builds only.
