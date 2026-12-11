@@ -224,6 +224,8 @@ class CalendarController(private val app: PhoneApp) {
         }
         // A newer reload has started meanwhile; it brings its own.
         if (generation != reloadGeneration) return
+        val shownBefore = snapshots
+        val sourcesBefore = sources
         calendarKeys = read.keys
         preferredNewEventSource = defaults[NewEventCalendar.PREFERRED_KEY] as? String
         sources = read.sources.associate { s ->
@@ -249,7 +251,7 @@ class CalendarController(private val app: PhoneApp) {
             snapshots = visible
             snapshotsByID = visible.groupBy { it.id }.mapValues { it.value.first() }
         }
-        dev.yoom.simplify.widget.SimplifyWidgets.refresh(services.app)
+        if (visible != shownBefore || sources != sourcesBefore) dev.yoom.simplify.widget.SimplifyWidgets.refresh(services.app)
         rebuildSlots()
     }
 

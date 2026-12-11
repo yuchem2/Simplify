@@ -52,7 +52,8 @@ data class WidgetData(
 object WidgetStore {
     /**
      * Today's and tomorrow's ToDos and memos, and the events around [now] as the app shows them: the cache with
-     * unsent changes on top, visible calendars only. A null store is one that would not open.
+     * unsent changes on top, visible calendars only. A null store is one that would not open; unlike Swift, a cache
+     * that fails while being read is [WidgetData.State.UNAVAILABLE] too (Swift reads a failed fetch as no accounts).
      */
     fun load(now: Instant, calendar: SimplifyCalendar, cache: CalendarCacheStore?, diary: DiaryStore?,
              pending: List<PendingWrite>, defaults: Defaults): WidgetData {
@@ -86,7 +87,7 @@ object WidgetStore {
         }.getOrElse { WidgetData(WidgetData.State.UNAVAILABLE, todos = todos, showsPatterns = patterns, memos = memos) }
     }
 
-    /** A widget's checkbox: ticks or unticks the ToDo, and leaves a note for the app to read the store again. */
+    /** A widget's checkbox when the app is not running: ticks or unticks the ToDo, and leaves Swift's note (a running Android app is told directly). */
     fun setTodo(id: java.util.UUID, done: Boolean, store: DiaryStore, defaults: Defaults) {
         Todos.setDone(id, done, store)
         SharedSettings.markDiaryChanged(defaults)

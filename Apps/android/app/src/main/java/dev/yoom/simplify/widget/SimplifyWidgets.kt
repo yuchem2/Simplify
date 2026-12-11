@@ -59,9 +59,14 @@ object SimplifyWidgets {
 
     /** Draws every widget again from the stores; call it whenever their data, the settings or the clock changed. */
     fun refresh(context: Context) {
+        scope.launch { refreshNow(context) }
+    }
+
+    /** [refresh], done when every widget has been handed its update (a receiver's process may end right after). */
+    suspend fun refreshNow(context: Context) {
         val app = context.applicationContext
         revision.value++
-        scope.launch { widgets.forEach { runCatching { it.updateAll(app) }.onFailure { e -> Log.w(TAG, "update failed", e) } } }
+        widgets.forEach { runCatching { it.updateAll(app) }.onFailure { e -> Log.w(TAG, "update failed", e) } }
     }
 
     /** What every widget reads at one moment; also sets the alarm for the next moment the content changes by itself. */
@@ -113,8 +118,9 @@ abstract class SimplifyWidget : GlanceAppWidget() {
     abstract fun Content(moment: WidgetMoment)
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val first = SimplifyWidgets.load(context)
+        // Read before the load: a refresh landing during it then still reloads.
         val firstRevision = SimplifyWidgets.revision.value
+        val first = SimplifyWidgets.load(context)
         provideContent {
             val revision by SimplifyWidgets.revision.collectAsState()
             // A running session is only recomposed by `update`; the revision makes it read the stores again.
@@ -144,7 +150,13 @@ class MonthCalendarReceiver : GlanceAppWidgetReceiver() { override val glanceApp
 
 /** The widgets' own alarm (an event starts or ends, midnight) and the clock or time zone set anew. */
 class WidgetClock : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = SimplifyWidgets.refresh(context)
+    override fun onReceive(context: Context, intent: Intent) {
+        // A process woken by the alarm alone may be ended once this returns; the next alarm is set in the load.
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.Default).launch {
+            try { SimplifyWidgets.refreshNow(context) } finally { pending.finish() }
+        }
+    }
 
     companion object {
         const val TICK = "dev.yoom.simplify.widget.TICK"
@@ -157,14 +169,11 @@ class ToggleTodo : ActionCallback {
         val id = parameters[ID]?.let(::parseUuid) ?: return
         val done = parameters[DONE] ?: return
         val app = context.applicationContext as SimplifyApplication
-        withContext(Dispatchers.IO) { WidgetStore.setTodo(id, done, app.services.diary, app.services.defaults) }
-        app.phoneIfRunning?.let { phone ->
-            withContext(Dispatchers.Main) {
-                phone.model.diaryChanged()
-                phone.sync.localChanged()
-            }
-        }
-        SimplifyWidgets.refresh(context)
+        // A running app writes it in turn with its own ToDo changes (and sends it with them); otherwise straight to the store.
+        val phone = app.phoneIfRunning
+        if (phone != null) withContext(Dispatchers.Main) { phone.todos.setDone(id, done) }.join()
+        else withContext(Dispatchers.IO) { WidgetStore.setTodo(id, done, app.services.diary, app.services.defaults) }
+        SimplifyWidgets.refreshNow(context)
     }
 
     companion object {

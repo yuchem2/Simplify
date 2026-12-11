@@ -63,14 +63,13 @@ class TodoBook(private val app: PhoneApp) {
         TodoImport.bring(lines, period, store)
     }
 
-    private fun change(touchesMemos: Boolean = false, body: () -> Unit) {
+    private fun change(touchesMemos: Boolean = false, body: () -> Unit) =
         app.scope.launch {
             withContext(io) { runCatching(body).onFailure { Log.e(TAG, "ToDo change failed", it) } }
             app.model.diaryChanged()
             app.sync.localChanged()
             if (touchesMemos) app.memos.readAfresh()
         }
-    }
 
     private companion object {
         const val TAG = "TodoBook"

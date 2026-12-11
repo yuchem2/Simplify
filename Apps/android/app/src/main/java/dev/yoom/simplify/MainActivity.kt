@@ -24,7 +24,8 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent.hasExtra("SIMPLIFY_SAMPLE")) {
             (application as SimplifyApplication).sampleShot = intent.getStringExtra("SIMPLIFY_SHOT") ?: "month"
         }
-        if (savedInstanceState == null) takeLink(intent)
+        // Reopened from Recents, the task's first intent comes again; its link was taken then.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) takeLink(intent)
         enableEdgeToEdge()
         // The Mac screen from WIDE_MIN_WIDTH (the Fold unfolded in landscape), the phone's below it.
         setContent { ScreenRoot(phone) }
