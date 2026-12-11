@@ -79,7 +79,7 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ```
 
 - 휴대폰에 설치: USB 디버깅을 켜고 연결한 뒤 `scripts/install-android.sh`. Release로 빌드해 데이터를 지우지 않고 덮어 설치하고 앱을 열어요. 기기가 여럿이면 `scripts/install-android.sh <serial>`.
-- 서명: Release도 이 컴퓨터의 디버그 키(`~/.android/debug.keystore`)로 서명해요. Google 로그인(Drive·캘린더)은 Google Cloud 프로젝트의 Android OAuth 클라이언트(패키지 `dev.yoom.simplify` + 이 키의 SHA-1)로 확인하므로 코드에 클라이언트 ID가 없어요. 다른 컴퓨터에서 빌드하면 그 키의 SHA-1을 같은 프로젝트에 더해야 해요(`keytool -list -v -keystore ~/.android/debug.keystore -storepass android`). 다른 키로 서명된 앱은 덮어 설치되지 않아요.
+- 서명: Debug·Release 모두 이 프로젝트의 키 하나(`~/.android/simplify.keystore`, 처음 쓰던 컴퓨터의 디버그 키를 옮긴 것)로 서명해요. 저장소에는 없으니 다른 컴퓨터에서 빌드하려면 그 파일을 같은 자리에 복사해요(다른 자리면 `~/.gradle/gradle.properties`에 `simplify.keystore=<경로>`). 키가 같아야 폰의 앱이 지워지지 않고 업데이트되고, Google 로그인(Drive·캘린더)도 돼요: Google Cloud 프로젝트의 Android OAuth 클라이언트가 패키지 `dev.yoom.simplify` + 이 키의 SHA-1로 확인해서 코드에 클라이언트 ID가 없어요(`keytool -list -v -keystore ~/.android/simplify.keystore -storepass android`). 키 파일이 없으면 설치 스크립트가 멈추고, Debug는 그 컴퓨터의 디버그 키로 서명돼 폰의 앱을 덮어 설치하지 못해요.
 - 화면: 안쪽 화면 폭이 790dp 이상(폴드 펼쳐서 가로)이면 Mac 화면(`wide/`), 좁으면 휴대폰 화면(`phone/`)이에요. 기준은 [docs/MOBILE_SCREENS.md](docs/MOBILE_SCREENS.md) §7·§8.
 - 에뮬레이터: Samsung 공식 Galaxy Z Fold8 스킨으로 만든 AVD 둘, `Galaxy_Z_Fold8_Main`(펼친 화면, 가로 932×704dp)과 `Galaxy_Z_Fold8_Cover`(475×751dp).
 - 예시 데이터(Debug만): `adb shell am start -n dev.yoom.simplify/.MainActivity --es SIMPLIFY_SAMPLE 1 --es SIMPLIFY_SHOT month`. 메모리에만 두고 네트워크를 막아서 실제 계정에 쓰지 않아요(`PhoneSample.kt`의 화면 이름: month, week, memo, todo, settings, wide, wide-event, wide-settings 등). 실제로 쓰기 전에 `adb shell am force-stop dev.yoom.simplify`로 꼭 끄고 다시 열어요.

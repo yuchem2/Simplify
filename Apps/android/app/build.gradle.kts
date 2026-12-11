@@ -14,9 +14,23 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    // One key signs every build on every computer, so the phone takes updates from any of them and Google sign-in
+    // keeps working (the Cloud project's Android OAuth client lists its SHA-1). It is kept out of the repository:
+    // copy it to the same place on another computer (DEVELOPMENT.md › Android 앱 › 서명).
+    val key = file(providers.gradleProperty("simplify.keystore").getOrElse("${System.getProperty("user.home")}/.android/simplify.keystore"))
+    signingConfigs {
+        if (key.exists()) create("simplify") {
+            storeFile = key
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
-        // The debug key's SHA-1 is the one the Google Cloud Android OAuth client lists (scripts/install-android.sh).
-        release { signingConfig = signingConfigs.getByName("debug") }
+        signingConfigs.findByName("simplify")?.let { simplify ->
+            debug { signingConfig = simplify }
+            release { signingConfig = simplify }
+        }
     }
     buildFeatures {
         compose = true
