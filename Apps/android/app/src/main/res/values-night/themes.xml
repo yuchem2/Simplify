@@ -4,4 +4,5 @@
         <item name="android:windowBackground">@color/paper</item>
     </style>
     <color name="paper">#2A2927</color>
+    <color name="ic_launcher_background">#2A2927</color>
 </resources>

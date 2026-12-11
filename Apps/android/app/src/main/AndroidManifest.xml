@@ -4,7 +4,7 @@
     <!-- The calendar sends waiting changes and syncs when the network comes back. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- No backup: the CalDAV passwords are sealed with a Keystore key that never leaves this device. -->
-    <application android:name=".SimplifyApplication" android:label="Simplify" android:allowBackup="false" android:theme="@style/Simplify">
+    <application android:name=".SimplifyApplication" android:label="Simplify" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:theme="@style/Simplify">
         <activity
             android:name=".MainActivity"
             android:exported="true"
