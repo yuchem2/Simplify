@@ -267,7 +267,11 @@ class TodayMemoWidget : SimplifyWidget() {
                 return@Column
             }
             if (memo.lines.isEmpty()) Note("오늘의 메모를 적어요", WidgetInk.faint, line)
-            memo.lines.forEach { row ->
+            // As many lines as the widget's height holds (about 21 dp each under the 18 dp heading, with a little to spare), the last kept for `+ n줄 더`.
+            val room = ((LocalSize.current.height - pad * 2 - 18.dp) / 22.dp).toInt().coerceAtLeast(1)
+            val all = memo.lines.size + memo.more
+            val rows = if (all > room) memo.lines.take(room - 1) else memo.lines
+            rows.forEach { row ->
                 when (val kind = row.kind) {
                     is WidgetMemo.Kind.Todo -> TodoLine(row.text, kind.isDone, null, line)
                     else -> Row(line, verticalAlignment = Alignment.CenterVertically) {
@@ -279,7 +283,7 @@ class TodayMemoWidget : SimplifyWidget() {
                     }
                 }
             }
-            if (memo.more > 0) Note("+ ${memo.more}줄 더", modifier = line)
+            if (all > rows.size) Note("+ ${all - rows.size}줄 더", modifier = line)
         }
     }
 }
