@@ -17,6 +17,10 @@ struct MemoTextEditor: UIViewRepresentable {
     @Binding var isFocused: Bool
     /// From the box's sides to the letters: the page's margin, or none beside the iPad's panel tabs.
     var inset = Metrics.spaceXl
+    /// As tall as its letters and never shorter than `minHeight`, scrolling not at all: the iPad's
+    /// panel scrolls as one, since a touch drags only the scroll it starts in.
+    var fitsText = false
+    var minHeight: CGFloat = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(memos: memos) }
 
@@ -31,6 +35,7 @@ struct MemoTextEditor: UIViewRepresentable {
         view.autocorrectionType = .default
         view.keyboardDismissMode = .interactive
         view.alwaysBounceVertical = true
+        view.isScrollEnabled = !fitsText
         view.delegate = context.coordinator
         view.book = memos
         // A drawn formula or a file's card: the tap places the caret as usual, and asks about it too.
@@ -43,6 +48,12 @@ struct MemoTextEditor: UIViewRepresentable {
         context.coordinator.typeForCheck()
         #endif
         return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: MemoUITextView, context: Context) -> CGSize? {
+        guard fitsText, let width = proposal.width else { return nil }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: max(height, minHeight))
     }
 
     /// Writing ended with a syllable still being composed: it goes into the memo it was typed in.
@@ -81,11 +92,63 @@ struct MemoTextEditor: UIViewRepresentable {
             self.memos = memos
         }
 
+        /// A place to show once the view has grown to its letters (`fitsText`).
+        private var revealing: NSRange?
+
+        /// The keyboard came up over the panel or moved: the caret is brought out from under it.
+        @objc private func keyboardMoved() {
+            guard let textView, textView.isFirstResponder, !textView.isScrollEnabled else { return }
+            reveal(NSRange(location: NSMaxRange(textView.selectedRange), length: 0))
+        }
+
+        /// Shows `range` (the caret, a found place) with a line to spare: in the view's own scroll,
+        /// or, when it grows with its letters (`fitsText`), in the scroll it sits in, clear of the
+        /// keyboard and the pinned bar (the panel's inset). Waits for the view to have grown to its
+        /// letters (a later layout), or at most one try more.
+        func reveal(_ range: NSRange) {
+            guard let textView else { return }
+            guard !textView.isScrollEnabled else { return textView.scrollRangeToVisible(range) }
+            revealing = range
+            revealTries = 0
+            textView.setNeedsLayout()
+            // No layout comes when nothing grew.
+            DispatchQueue.main.async { [weak self] in self?.revealWaiting() }
+        }
+
+        private var revealTries = 0
+
+        private func revealWaiting() {
+            guard let range = revealing, let textView, let outer = textView.enclosingScrollView else { return }
+            // Not grown yet: the letters run past its foot, and the line would come up short.
+            if textView.bounds.height < textView.contentSize.height - 0.5, revealTries == 0 {
+                revealTries += 1
+                return
+            }
+            revealing = nil
+            let length = textView.textStorage.length
+            guard let start = textView.position(from: textView.beginningOfDocument, offset: min(range.location, length)),
+                  let end = textView.position(from: start, offset: min(range.length, length - min(range.location, length))),
+                  let letters = textView.textRange(from: start, to: end) else { return }
+            let place = range.length == 0 ? textView.caretRect(for: start) : textView.firstRect(for: letters)
+            guard !place.isNull, !place.isInfinite else { return }
+            let target = textView.convert(place, to: outer).insetBy(dx: 0, dy: -MemoStyle.lineHeight)
+            let inset = outer.adjustedContentInset
+            let top = outer.contentOffset.y + inset.top, bottom = outer.contentOffset.y + outer.bounds.height - inset.bottom
+            var offset = outer.contentOffset.y
+            if target.minY < top { offset -= top - target.minY } else if target.maxY > bottom { offset += target.maxY - bottom }
+            offset = min(max(offset, -inset.top), max(-inset.top, outer.contentSize.height + inset.bottom - outer.bounds.height))
+            if offset != outer.contentOffset.y { outer.setContentOffset(CGPoint(x: outer.contentOffset.x, y: offset), animated: false) }
+        }
+
         func attach(_ view: MemoUITextView) {
             textView = view
             // The layout manager's delegate is UIKit's own; the grid is drawn over the rows (`TableGrid`).
             (view.textLayoutManager?.textContentManager as? NSTextContentStorage)?.delegate = self
-            view.onLayout = { [weak self] in self?.refit() }
+            view.onLayout = { [weak self] in
+                self?.refit()
+                self?.revealWaiting()
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
             view.onAppearanceChange = { [weak self] in self?.restyle() }
             memos.commitEditor = { [weak self] in self?.commitComposing() }
             memos.isComposing = { [weak self] in self?.isComposing ?? false }
@@ -229,7 +292,7 @@ struct MemoTextEditor: UIViewRepresentable {
             let length = textView.textStorage.length, wanted = memos.selectedRange
             let location = min(wanted.location, length)
             textView.selectedRange = NSRange(location: location, length: min(wanted.length, length - location))
-            textView.scrollRangeToVisible(textView.selectedRange)
+            reveal(textView.selectedRange)
         }
 
         /// What was last drawn for 찾기: the places, the shown one, and the letters' version.
@@ -260,7 +323,7 @@ struct MemoTextEditor: UIViewRepresentable {
             if let current, let found = range(current) {
                 manager.addRenderingAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, for: found)
                 manager.addRenderingAttribute(.underlineColor, value: UIColor(Color.ink), for: found)
-                if moved { textView.scrollRangeToVisible(current) }
+                if moved { reveal(current) }
             }
         }
 
@@ -355,6 +418,9 @@ struct MemoTextEditor: UIViewRepresentable {
             plainTyping(textView)
             followCaretCell(textView)
             followRules(textView)
+            // Typing, a line break, a paste: the caret stays in sight (a scrolling view keeps it itself).
+            // Only the caret's end: a handle dragged down a selection is followed, not its first line.
+            if !textView.isScrollEnabled, textView.isFirstResponder { reveal(NSRange(location: NSMaxRange(textView.selectedRange), length: 0)) }
             // A composition cancelled without a change: a newer version that waited for it shows now.
             if memos.editorVersion != shown {
                 DispatchQueue.main.async { [weak self] in
@@ -887,6 +953,12 @@ struct MemoTextEditor: UIViewRepresentable {
 /// The text view; tells the editor when its width or appearance changed, and keeps the table
 /// grid over what is on screen.
 final class MemoUITextView: UITextView {
+    /// The scroll it sits in (the iPad's panel), when it does not scroll itself.
+    var enclosingScrollView: UIScrollView? {
+        var view = superview
+        while let next = view, !(next is UIScrollView) { view = next.superview }
+        return view as? UIScrollView
+    }
     /// The memo behind the view, for tables through the clipboard (`PhoneMemos.tableClip`).
     weak var book: PhoneMemos?
     /// On its way out of the window, where ending its editing is not the writer's doing.
@@ -945,6 +1017,10 @@ final class MemoUITextView: UITextView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        // Only the grid moves with the panel's scroll: laying the whole memo out again would be slow.
+        outerScroll = isScrollEnabled || window == nil ? nil : enclosingScrollView?.observe(\.contentOffset) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.placeGrid() }
+        }
         if wantsFocus, window != nil, !isFirstResponder { DispatchQueue.main.async { self.becomeFirstResponder() } }
     }
 
@@ -956,10 +1032,22 @@ final class MemoUITextView: UITextView {
     override func layoutSubviews() {
         super.layoutSubviews()
         onLayout?()
+        placeGrid()
+    }
+
+    /// The panel's scroll, followed by the grid when the view grows with its letters instead of scrolling.
+    private var outerScroll: NSKeyValueObservation?
+
+    /// The grid over the visible part only, drawn again as it scrolls, never the whole memo at once:
+    /// the view's own bounds, or, when it does not scroll itself (the iPad's panel), the part of it
+    /// the panel shows.
+    private func placeGrid() {
         grid.isHidden = !hasTables
         guard hasTables else { return }
-        // Only over the visible part: drawn again as it scrolls, never the whole memo at once.
-        if grid.frame != bounds { grid.frame = bounds }
+        var visible = bounds
+        if !isScrollEnabled, let outer = enclosingScrollView { visible = visible.intersection(convert(outer.bounds, from: outer)) }
+        if visible.isNull { visible = .zero }
+        if grid.frame != visible { grid.frame = visible }
         grid.setNeedsDisplay()
     }
 }
@@ -1115,8 +1203,8 @@ final class TableGrid: UIView {
     override func draw(_ rect: CGRect) {
         guard let textView, let manager = textView.textLayoutManager, let context = UIGraphicsGetCurrentContext() else { return }
         let inset = textView.textContainerInset
-        // The grid sits over the visible part (its frame is the text view's bounds): content
-        // coordinates move by its origin, and only fragments laid out there are drawn.
+        // The grid sits over the visible part (its frame, `placeGrid`): content coordinates move
+        // by its origin, and only fragments laid out there are drawn.
         context.translateBy(x: -frame.minX, y: -frame.minY)
         let top = frame.minY - inset.top, bottom = frame.maxY - inset.top
         let start = manager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, top)))?.rangeInElement.location ?? manager.documentRange.location

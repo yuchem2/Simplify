@@ -47,6 +47,22 @@ struct MemoPage: View {
     }
 }
 
+/// A memo's bar handed up to the iPad's panel (`MemoBox.pinsBar`). The same bar of the same memo
+/// is the same, so the panel keeps the view it first got: the bar must read the memo and the
+/// box's state live (the memo, bindings, the box's own methods), never values copied into it.
+struct MemoBar: Equatable {
+    let isFinding: Bool
+    let note: UUID?
+    let view: AnyView
+
+    static func == (a: Self, b: Self) -> Bool { a.isFinding == b.isFinding && a.note == b.note }
+}
+
+struct MemoBarKey: PreferenceKey {
+    static var defaultValue: MemoBar? { nil }
+    static func reduce(value: inout MemoBar?, nextValue: () -> MemoBar?) { value = value ?? nextValue() }
+}
+
 /// A period's memos under their tabs, read or written, with what writing brings (the format bar,
 /// 찾기, 링크, 수식, 첨부): the phone's 메모 page under its header, and the iPad's panel.
 struct MemoBox: View {
@@ -64,15 +80,18 @@ struct MemoBox: View {
     let step: (Int) -> Void
     /// The phone's tab row over the memo; the iPad's panel draws the Mac's (`MemoTabsRow`).
     var showsTabs = true
-    /// As tall as the memo's letters, and the editor a line taller (the iPad's 모아 보기).
+    /// As tall as the memo's letters, read or written, and never shorter than `minHeight`: nothing
+    /// scrolls inside (the iPad's panel, which scrolls as one).
     var fitsText = false
+    var minHeight: CGFloat = 0
+    /// The bar (서식, 찾기) is handed up as `MemoBarKey` for the iPad's panel to pin at its foot,
+    /// over the keyboard, rather than drawn under the letters.
+    var pinsBar = false
     /// From the box's sides to the letters (none in the iPad's panel, level with the Mac's tabs).
     var inset = Metrics.spaceXl
     /// The editor came or went (the phone hides its tab bar while it is up).
     let onEditing: (Bool) -> Void
     @State private var replacing = false
-    /// The read memo's height, for the editor in its place (`fitsText`).
-    @State private var readHeight: CGFloat = 0
     /// 링크's address being asked for, over the letters it goes on.
     @State private var linking: (range: NSRange, address: String?)?
     @State private var linkText = ""
@@ -108,30 +127,17 @@ struct MemoBox: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(Metrics.spaceXl)
                 } else if showsEditor {
-                    editor.frame(height: fitsText ? readHeight + MemoStyle.lineHeight : nil)
+                    editor
                 } else {
-                    MemoReader(text: memos.text, placeholder: placeholder, scrolls: !fitsText, inset: inset) {
+                    MemoReader(text: memos.text, placeholder: placeholder, scrolls: !fitsText, minHeight: minHeight, inset: inset) {
                         // From reading, the caret goes after the last letter (the editor clamps it), not to the top.
                         memos.selectedRange = NSRange(location: Int.max / 2, length: 0)
                         writing = true
                     } toggleChip: { memos.toggleChip($0) } step: { step($0) }
                         status: { memos.status($0) } open: { open($0, resumesWriting: false) }
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { readHeight = $0 }
                 }
             }
-            if finding {
-                FindBar(memos: memos, replacing: $replacing) { closeFind() }
-                    .padding(.horizontal, Metrics.spaceM).padding(.vertical, Metrics.spaceXs)
-                    .background(Color.raised)
-                    .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.line) }
-            } else if writing {
-                // Over the keyboard: the page's foot rises with it (the tab bar is away while writing).
-                FormatBar(memos: memos, find: openFind, link: askForLink, photos: { pickingPhotos = memos.canEdit }, files: { pickingFiles = memos.canEdit },
-                          todo: { pickingTodo = memos.canEdit })
-                    .padding(.vertical, Metrics.spaceXs)
-                    .background(Color.raised)
-                    .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.line) }
-            }
+            if !pinsBar { bar }
             if memos.isDiverged {
                 // First: it stays resolvable whatever the page moved on to.
                 VStack(alignment: .leading, spacing: Metrics.spaceS) {
@@ -156,6 +162,8 @@ struct MemoBox: View {
                     .padding(.horizontal, Metrics.spaceL).padding(.bottom, Metrics.spaceS)
             }
         }
+        .preference(key: MemoBarKey.self, value: pinsBar && (finding || writing)
+                    ? MemoBar(isFinding: finding, note: memos.noteID, view: AnyView(bar)) : nil)
         .onChange(of: showsEditor) { _, on in
             onEditing(on)
             if !on { memos.tidyChips(); memos.flush() }
@@ -253,6 +261,23 @@ struct MemoBox: View {
             // Not left to the writing change: it may not run once the page is gone.
             memos.tidyChips()
             memos.flush()
+        }
+    }
+
+    /// 찾기, or the format bar while writing.
+    @ViewBuilder private var bar: some View {
+        if finding {
+            FindBar(memos: memos, replacing: $replacing) { closeFind() }
+                .padding(.horizontal, Metrics.spaceM).padding(.vertical, Metrics.spaceXs)
+                .background(Color.raised)
+                .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.line) }
+        } else if writing {
+            // Over the keyboard: the page's foot rises with it (the tab bar is away while writing).
+            FormatBar(memos: memos, find: openFind, link: askForLink, photos: { pickingPhotos = memos.canEdit }, files: { pickingFiles = memos.canEdit },
+                      todo: { pickingTodo = memos.canEdit })
+                .padding(.vertical, Metrics.spaceXs)
+                .background(Color.raised)
+                .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.line) }
         }
     }
 
@@ -420,7 +445,7 @@ struct MemoBox: View {
     }
 
     private var editor: some View {
-        MemoTextEditor(memos: memos, isFocused: $writing, inset: inset)
+        MemoTextEditor(memos: memos, isFocused: $writing, inset: inset, fitsText: fitsText, minHeight: minHeight)
     }
 
     /// `12월 7일`, `12월 2주`, `12월`, for the waiting notice.
@@ -679,8 +704,10 @@ private struct FindBar: View {
 struct MemoReader: View {
     let text: AttributedString
     let placeholder: String
-    /// Scrolls inside its own height (the page); off, it is as tall as its text (the iPad's 모아 보기).
+    /// Scrolls inside its own height (the page); off, it is as tall as its text, and never shorter
+    /// than `minHeight` (the iPad's panel).
     var scrolls = true
+    var minHeight: CGFloat = 0
     /// From its sides to the letters, as the editor's (`MemoTextEditor.inset`).
     var inset = Metrics.spaceXl
     let startWriting: () -> Void
@@ -703,7 +730,7 @@ struct MemoReader: View {
                     ScrollView { lines.frame(width: geo.size.width, alignment: .leading) }
                 }
             } else {
-                lines.frame(maxWidth: .infinity, alignment: .leading)
+                lines.frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
             }
         }
         // Links in the memo's ink, with their underline, not the system's blue.
