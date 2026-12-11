@@ -115,7 +115,7 @@ fun SettingsModal(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier)
             Row(Modifier.padding(start = Metrics.spaceXxl, end = Metrics.spaceL, top = Metrics.spaceL, bottom = Metrics.spaceL),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("설정", Modifier.weight(1f).semantics { heading() }, style = TextStyleToken.subheading.style)
-                DrawnButton("✕", ::close, Modifier.semantics { contentDescription = "설정 닫기" }, kind = ButtonKind.Icon, enabled = !signingIn,
+                DrawnButton("✕", { close() }, Modifier.semantics { contentDescription = "설정 닫기" }, kind = ButtonKind.Icon, enabled = !signingIn,
                     glyph = system(12f, FontWeight.W600))
             }
             Box(Modifier.fillMaxWidth().height(Metrics.line).background(Ink.colors.shade))

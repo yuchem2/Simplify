@@ -146,7 +146,7 @@ internal fun EventEditorView(app: PhoneApp, wide: WideModel, content: EventPopov
                 }
             }
             DrawnButton("취소", { wide.requestClosePopover() }, enabled = !locked)
-            DrawnButton(if (content.phase == Phase.Editing || locked) "저장" else "다시 저장", ::save, kind = ButtonKind.Primary, enabled = canSave)
+            DrawnButton(if (content.phase == Phase.Editing || locked) "저장" else "다시 저장", { save() }, kind = ButtonKind.Primary, enabled = canSave)
         }
     }
 }
@@ -398,7 +398,7 @@ internal fun EventQuestionView(app: PhoneApp, wide: WideModel, state: EventPopov
             when (question) {
                 // Dropped edits cannot come back, so this is red like delete.
                 Question.DISCARD -> DrawnButton("버리기", { wide.popover = null }, kind = ButtonKind.Danger)
-                Question.DELETE -> DrawnButton(if (isDeleting) "지우는 중…" else "삭제", ::delete, kind = ButtonKind.Danger, enabled = !isDeleting)
+                Question.DELETE -> DrawnButton(if (isDeleting) "지우는 중…" else "삭제", { delete() }, kind = ButtonKind.Danger, enabled = !isDeleting)
                 Question.SAVE_SCOPE -> DrawnButton("저장", { content?.let { wide.saveEvent(it, chosen, calendars) } }, kind = ButtonKind.Primary,
                     enabled = content?.phase != Phase.Saving)
             }

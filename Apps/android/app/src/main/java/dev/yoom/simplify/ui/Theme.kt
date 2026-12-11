@@ -1,5 +1,10 @@
 package dev.yoom.simplify.ui
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -27,6 +32,13 @@ val LocalTokens = staticCompositionLocalOf { LightTokens }
 
 /** 설정 › 보기 › 무늬: calendar marks take their calendar's shape as well. */
 val LocalShowsPatterns = compositionLocalOf { false }
+
+/** What is brought into view (the caret being typed, a field taking the focus) is jumped to, as in a notes app, not slid to. */
+@OptIn(ExperimentalFoundationApi::class)
+private val JumpIntoView = object : BringIntoViewSpec {
+    @Suppress("OVERRIDE_DEPRECATION")
+    override val scrollAnimationSpec: AnimationSpec<Float> = snap()
+}
 
 /** The current theme's token colours: `Ink.colors.paper`. */
 object Ink {
@@ -97,6 +109,7 @@ fun SimplifyTheme(showsPatterns: Boolean = false, content: @Composable () -> Uni
             LocalShowsPatterns provides showsPatterns,
             LocalContentColor provides t.ink,
             LocalTextStyle provides TextStyleToken.item.style,
+            LocalBringIntoViewSpec provides JumpIntoView,
             content = content,
         )
     }

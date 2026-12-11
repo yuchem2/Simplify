@@ -230,7 +230,7 @@ internal class Reorder<T>(private val axis: MemoReorder.Axis, private val gapPx:
         start = { drag(id, it, ids()) },
         move = { drag(id, it, ids()) },
         end = { drop()?.let(moveTo) },
-        cancel = ::cancel,
+        cancel = { cancel() },
     )
 }
 

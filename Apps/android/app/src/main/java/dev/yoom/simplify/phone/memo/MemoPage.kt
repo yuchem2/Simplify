@@ -251,7 +251,7 @@ internal fun MemoBox(
                     memos, writing = showsEditor, placeholder = placeholder(period.scope),
                     onFocus = { if (!it && writing) setWriting(false) },
                     onStartWriting = { setWriting(true) },
-                    onOpenCard = ::openFile,
+                    onOpenCard = { openFile(it) },
                     onOpenLink = { address ->
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address))) }
                     },
@@ -359,7 +359,7 @@ internal fun MemoBox(
         }
         val focus = remember { FocusRequester() }
         AlertDialog(
-            onDismissRequest = ::end,
+            onDismissRequest = { end() },
             title = { Text(if (target.address == null) "링크 넣기" else "링크 고치기", style = system(17f, FontWeight.W600)) },
             text = { Field(linkText, { linkText = it }, "https://", Modifier.fillMaxWidth().focusRequester(focus), ImeAction.Done) },
             confirmButton = {
@@ -371,7 +371,7 @@ internal fun MemoBox(
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM), verticalAlignment = Alignment.CenterVertically) {
                     if (target.address != null) DrawnButton("링크 지우기", { memos.removeLink(target.range); end() }, kind = ButtonKind.DangerText)
-                    DrawnButton("취소", ::end)
+                    DrawnButton("취소", { end() })
                 }
             },
             containerColor = c.paper,
@@ -412,7 +412,7 @@ internal fun MemoBox(
             memos.pickedCard = null
             setWriting(true)
         }
-        ModalBottomSheet(sheetMaxWidth = androidx.compose.ui.unit.Dp.Unspecified, onDismissRequest = ::close, containerColor = c.paper, shape = androidx.compose.ui.graphics.RectangleShape) {
+        ModalBottomSheet(sheetMaxWidth = androidx.compose.ui.unit.Dp.Unspecified, onDismissRequest = { close() }, containerColor = c.paper, shape = androidx.compose.ui.graphics.RectangleShape) {
             Column(Modifier.padding(bottom = Metrics.spaceXl)) {
                 Text(card.ref.name, Modifier.padding(horizontal = Metrics.spaceXl, vertical = Metrics.spaceS), style = system(13f), color = c.inkSoft)
                 SheetRow("열기") { memos.pickedCard = null; openFile(card.ref); setWriting(true) }
@@ -433,7 +433,7 @@ internal fun MemoBox(
                     }
                 }
                 SheetRow("첨부 지우기", danger = true) { memos.pickedCard = null; memos.removeAttachment(card); setWriting(true) }
-                SheetRow("취소", action = ::close)
+                SheetRow("취소", action = { close() })
             }
         }
     }
@@ -540,7 +540,7 @@ private fun FormulaSheet(start: PhoneMemos.FormulaDraft, put: (PhoneMemos.Formul
                 Spacer(Modifier.weight(1f))
                 Text(if (draft.editing == null) "수식 넣기" else "수식 고치기", style = system(15f, FontWeight.W600))
                 Spacer(Modifier.weight(1f))
-                DrawnButton(if (draft.editing == null) "넣기" else "고치기", ::done, kind = ButtonKind.Primary, enabled = latex.isNotEmpty())
+                DrawnButton(if (draft.editing == null) "넣기" else "고치기", { done() }, kind = ButtonKind.Primary, enabled = latex.isNotEmpty())
             }
             if (draft.editing == null) {
                 SegmentedTabs(listOf(false to "글 속에", true to "한 줄로"), draft.isDisplay, { draft = draft.copy(isDisplay = it) }, textSize = 12f)

@@ -109,13 +109,13 @@ fun WeekGrid(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxSize().padding(start = Metrics.spaceXxl, end = Metrics.spaceXxl, bottom = Metrics.spaceXxl)) {
         Row(Modifier.fillMaxWidth()) {
             Spacer(Modifier.width(WeekMetrics.gutter))
-            days.forEach { day -> DayHead(app, wide, day, marks, ::onSelect, Modifier.weight(1f)) }
+            days.forEach { day -> DayHead(app, wide, day, marks, { onSelect(it) }, Modifier.weight(1f)) }
         }
         Box(Modifier.fillMaxWidth().height(Metrics.line).background(c.shade))
         BandStrip(app, wide, days)
         // The one heavy rule of the grid, as under the month's weekday row.
         Box(Modifier.fillMaxWidth().height(Metrics.lineSpine).background(c.ink))
-        HourGrid(app, wide, days, ::onSelect, Modifier.weight(1f))
+        HourGrid(app, wide, days, { onSelect(it) }, Modifier.weight(1f))
     }
 }
 

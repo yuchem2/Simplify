@@ -141,12 +141,12 @@ fun CalendarPage(app: PhoneApp) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Header(app, ::newEvent)
+        Header(app, { newEvent() })
         when (model.calendarMode) {
-            PhoneModel.CalendarMode.MONTH -> MonthView(app, facts, ::open)
+            PhoneModel.CalendarMode.MONTH -> MonthView(app, facts, { open(it) })
             PhoneModel.CalendarMode.WEEK -> {
                 Spine()
-                WeekList(app, facts, ::open)
+                WeekList(app, facts, { open(it) })
             }
         }
     }
@@ -607,7 +607,7 @@ private fun WeekRow(app: PhoneApp, day: Instant, todoCount: Int, open: (EventOcc
                         Text(slot.occurrence.title, Modifier.padding(start = 6.dp), style = system(12f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                TimesArea(app, timed, bandsOnly = bands.isNotEmpty(), isToday, todoCount, ::pick)
+                TimesArea(app, timed, bandsOnly = bands.isNotEmpty(), isToday, todoCount, { pick(it) })
             }
         }
         if (day == model.selectedDay) Box(Modifier.matchParentSize().border(2.dp, c.ink))

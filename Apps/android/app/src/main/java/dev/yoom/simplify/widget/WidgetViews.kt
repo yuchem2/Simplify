@@ -350,7 +350,7 @@ private fun Ledger(moment: WidgetMoment, titles: Boolean, height: Dp, modifier: 
         Row(GlanceModifier.fillMaxWidth().padding(bottom = 2.dp)) {
             moment.calendar.weekdaysInOrder.forEach {
                 Text(SimplifyCalendar.weekdayName(it), GlanceModifier.defaultWeight(),
-                    style = style(if (titles) 12.sp else 11.sp, WidgetInk.soft).copy(textAlign = androidx.glance.text.TextAlign.Center))
+                    style = style(11.sp, WidgetInk.soft).copy(textAlign = androidx.glance.text.TextAlign.Center))
             }
         }
         Rule(dev.yoom.simplify.ui.Metrics.lineSpine)
@@ -368,22 +368,26 @@ private fun Ledger(moment: WidgetMoment, titles: Boolean, height: Dp, modifier: 
 @Composable
 private fun Rule(thickness: Dp) = Box(GlanceModifier.fillMaxWidth().height(thickness).background(WidgetInk.ink)) {}
 
-/** One title line: 10 sp on 12.5 dp. */
-private val titleLine = 12.5.dp
+/**
+ * One title line: 9 sp on 12.5 dp, grown with the phone's font size; the phone's own font (Samsung's, say) is often
+ * taller than Roboto, and a shorter line cut the letters' tops and feet.
+ */
+@Composable
+private fun titleLine(): Dp = 12.5.dp * maxOf(1f, LocalContext.current.resources.configuration.fontScale)
 
 @Composable
 private fun androidx.glance.layout.RowScope.LedgerCell(day: WidgetContent.LedgerDay, titles: Boolean, height: Dp, action: Action) {
     val color = if (!day.isInMonth) WidgetInk.faint else if (day.isRed) WidgetInk.holiday else WidgetInk.ink
-    val number = style(if (titles) 13.sp else 11.sp, color, if (day.isToday) FontWeight.Bold else FontWeight.Normal)
+    val number = style(if (titles) 12.sp else 11.sp, color, if (day.isToday) FontWeight.Bold else FontWeight.Normal)
     Box(GlanceModifier.defaultWeight().fillMaxHeight().clickable(action)) {
         if (titles) {
-            val lines = ((height - 17.dp) / titleLine).toInt().coerceIn(0, WidgetContent.MARK_LIMIT)
+            val lines = ((height - 16.dp) / titleLine()).toInt().coerceIn(0, WidgetContent.MARK_LIMIT)
             val items = if (day.isInMonth) day.titled else emptyList()
             val (shown, more) = WidgetContent.cellFit(items.size, lines)
             Column(GlanceModifier.fillMaxSize().padding(top = 3.dp)) {
                 Text("${day.number}", GlanceModifier.padding(start = 2.dp, bottom = 1.dp), style = number, maxLines = 1)
                 items.take(shown).forEach { TitleItem(it) }
-                if (more > 0) Text("+$more", GlanceModifier.padding(start = 1.dp), style = style(10.sp, WidgetInk.soft), maxLines = 1)
+                if (more > 0) Text("+$more", GlanceModifier.padding(start = 1.dp), style = style(9.sp, WidgetInk.soft), maxLines = 1)
             }
         } else {
             Column(GlanceModifier.fillMaxSize().padding(start = 2.dp, end = 2.dp, top = 3.dp)) {
@@ -410,7 +414,8 @@ private fun androidx.glance.layout.RowScope.LedgerCell(day: WidgetContent.Ledger
 @Composable
 private fun TitleItem(event: WidgetEvent) {
     val color = if (event.isHoliday) WidgetInk.holiday else WidgetInk.mark(event.look)
-    val title = style(10.sp)
+    val title = style(9.sp)
+    val titleLine = titleLine()
     if (event.isBand) {
         Row(GlanceModifier.fillMaxWidth().height(titleLine).background(if (event.isHoliday) WidgetInk.redTint else WidgetInk.tint(event.look)),
             verticalAlignment = Alignment.CenterVertically) {

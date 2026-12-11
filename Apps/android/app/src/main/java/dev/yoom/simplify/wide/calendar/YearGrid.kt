@@ -112,7 +112,7 @@ private fun YearDay(app: PhoneApp, wide: WideModel, day: Instant, onOpen: () -> 
     val red = wide.isRedDay(day) || day in calendars.holidayDays
     fun pick() { if (!wide.isModalOpen) wide.select(day) }
     Column(
-        modifier.dayTaps(::pick, onOpen)
+        modifier.dayTaps({ pick() }, onOpen)
             // New events on the chosen day point their popover here.
             .eventAnchor(EventAnchor.cell(day))
             .semantics(mergeDescendants = true) {

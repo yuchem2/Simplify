@@ -156,7 +156,7 @@ private fun MiniDay(app: PhoneApp, wide: WideModel, day: Instant, inMonth: Boole
             }
             // New events point here, as they point at a day cell of the month.
             .eventAnchor(EventAnchor.cell(day))
-            .dayTaps(::pick) { wide.newEvent(day, calendars) }
+            .dayTaps({ pick() }) { wide.newEvent(day, calendars) }
             .takesEvent(day, dropping, app, wide)
             .semantics {
                 contentDescription = longDay(day, wide.calendar) + (if (isToday) ", 오늘" else "") + (if (hasMemo) ", 메모 있음" else "")

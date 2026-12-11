@@ -210,7 +210,7 @@ fun TodoPage(app: PhoneApp) {
                 }
                 rows(entries, scope, model, renaming, editTitle, { editTitle = it },
                     onRenameBounds = { fieldBounds = it },
-                    finishRenaming = ::finishRenaming,
+                    finishRenaming = { finishRenaming() },
                     toggle = { book.setDone(it.todoID, !it.isDone) },
                     menu = { entry -> TodoMenuActions(
                         rename = {

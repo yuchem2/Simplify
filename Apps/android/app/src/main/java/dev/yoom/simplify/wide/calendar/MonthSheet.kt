@@ -195,7 +195,7 @@ private fun DayCell(
                     }
                 }
             }
-            .dayTaps(::onSelect) { wide.newEvent(day, calendars) }
+            .dayTaps({ onSelect() }) { wide.newEvent(day, calendars) }
             .takesEvent(day, dropping, app, wide)
             .eventAnchor(EventAnchor.cell(day))
             .semantics {

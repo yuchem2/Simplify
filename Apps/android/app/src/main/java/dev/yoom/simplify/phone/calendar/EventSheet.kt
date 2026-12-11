@@ -155,7 +155,7 @@ fun EventSheet(editor: EventEditor, app: PhoneApp, onDismiss: () -> Unit) {
             Spacer(Modifier.weight(1f))
             Text(if (editor.isNew) "새 일정" else "일정 고치기", style = system(15f, FontWeight.W600))
             Spacer(Modifier.weight(1f))
-            DrawnButton("저장", ::save, kind = ButtonKind.Primary, enabled = editor.canSave(saving))
+            DrawnButton("저장", { save() }, kind = ButtonKind.Primary, enabled = editor.canSave(saving))
         }
         Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(bottom = Metrics.spaceXxxl)) {
             Box(Modifier.fillMaxWidth().padding(horizontal = Metrics.spaceXl, vertical = Metrics.spaceM)) {
