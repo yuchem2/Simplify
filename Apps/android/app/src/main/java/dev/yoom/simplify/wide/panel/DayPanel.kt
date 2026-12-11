@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +96,7 @@ private val MEMO_MIN_HEIGHT = 170.dp
 
 /**
  * Below this the panel is short: with three events and three ToDos, what sits above the memo with the day strip
- * (about 550 dp) leaves it less than [MEMO_MIN_HEIGHT] + the foot's padding. iPads on their side (about 760 dp)
+ * (about 550 dp) leaves it less than [MEMO_MIN_HEIGHT] + the foot's padding; more ToDos only make the panel scroll further. iPads on their side (about 760 dp)
  * and tablets upright stay above it and keep the Mac's layout.
  */
 private val SHORT_PANEL = 740.dp
@@ -119,10 +120,15 @@ fun DayPanel(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier) {
     var writing by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
     var pop by remember { mutableStateOf<PanelPop?>(null) }
+    // The panel scrolls as one: the ToDos and the memo stand at their full height, nothing scrolls inside them.
+    val scroll = rememberScrollState()
+    // The memo's format or 찾기 bar, pinned under the scroll: always in view, and what scrolls ends above it.
+    val bar = remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
 
-    // Another day or scope: writing ends and every pop closes; the period's memos are opened here, since 모아 보기
-    // draws a box only for the open memo, which a new period's memos do not hold until the period is opened.
+    // Another day or scope: writing ends, every pop closes and the panel goes back to its top; the period's memos are
+    // opened here, since 모아 보기 draws a box only for the open memo, which a new period's memos do not hold until the period is opened.
     LaunchedEffect(period.key, period.scope, period.start, period.calendar.firstWeekday) {
+        scroll.scrollTo(0)
         writing = false
         finding = false
         pop = null
@@ -161,10 +167,12 @@ fun DayPanel(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier) {
             }
 
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                // The memo runs to the panel's foot, and is never shorter than it used to be.
+                // The memo runs at least to the panel's foot, and is never shorter than it used to be; a longer one grows.
                 val memoHeight = max(memoMin.value, (maxHeight - memoTop - Metrics.spaceXxl).value).dp
+                // The keyboard or the bar came up (or grew) after the caret or 찾기's place was shown: shown again above them.
+                LaunchedEffect(maxHeight) { if (writing || finding) memos.revealRequest++ }
                 Column(
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    Modifier.fillMaxWidth().verticalScroll(scroll)
                         .padding(start = Metrics.spaceXxl, end = Metrics.spaceXxl, bottom = Metrics.spaceXxl)
                         .onGloballyPositioned { content[0] = it },
                     verticalArrangement = Arrangement.spacedBy(Metrics.spaceXxl),
@@ -206,7 +214,7 @@ fun DayPanel(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier) {
                                         if (wide.memoLayout == WideModel.MemoLayout.ALL) MemoAddButton { memo.newMemo() }
                                     }
                                     MemoSection(
-                                        app, wide, period, memo, writing, { writing = it }, finding, { finding = it }, memoHeight,
+                                        app, wide, period, memo, writing, { writing = it }, finding, { finding = it }, memoHeight, bar,
                                         Modifier.onGloballyPositioned { at ->
                                             val box = content[0] ?: return@onGloballyPositioned
                                             if (box.isAttached && at.isAttached) memoTop = with(density) { box.localPositionOf(at, Offset.Zero).y.toDp() }
@@ -218,8 +226,15 @@ fun DayPanel(app: PhoneApp, wide: WideModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
+            PinnedBar(bar)
         }
     }
+}
+
+/** Its own scope, so a new bar redraws only itself. */
+@Composable
+private fun PinnedBar(bar: State<(@Composable () -> Unit)?>) {
+    bar.value?.invoke()
 }
 
 /** What the store says about the panel's period, read off the main thread and again whenever the diary changes. */

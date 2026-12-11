@@ -52,6 +52,7 @@ import dev.yoom.simplify.core.period.SimplifyCalendar
 import dev.yoom.simplify.phone.PhoneApp
 import dev.yoom.simplify.phone.calendar.CalendarController
 import dev.yoom.simplify.phone.calendar.label
+import dev.yoom.simplify.ui.followsCaret
 import dev.yoom.simplify.ui.AnchoredPop
 import dev.yoom.simplify.ui.ButtonKind
 import dev.yoom.simplify.ui.CheckBox
@@ -177,7 +178,7 @@ private fun DrawnField(value: String, onChange: (String) -> Unit, prompt: String
         }.padding(vertical = Metrics.spaceXs)
     } else Modifier.drawnBox()
     BasicTextField(
-        value, onChange, modifier.then(shape).semantics { contentDescription = prompt }, enabled = enabled,
+        value, onChange, modifier.followsCaret(value).then(shape).semantics { contentDescription = prompt }, enabled = enabled,
         textStyle = style.copy(color = if (enabled) c.ink else c.inkSoft, textAlign = align), singleLine = lines.last == 1,
         minLines = lines.first, maxLines = lines.last, cursorBrush = SolidColor(c.ink), keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         decorationBox = { inner ->

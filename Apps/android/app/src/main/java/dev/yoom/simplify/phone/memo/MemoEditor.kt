@@ -74,6 +74,7 @@ fun MemoEditor(
             view.paintFound(if (memos.isFinding) memos.found else emptyList(), if (memos.isFinding) memos.foundPlace?.second else null)
             view.redrawCards(memos.attachmentsRevision)
             view.pick(memos.selectionRequest)
+            view.revealAgain(memos.revealRequest)
         },
         onRelease = { it.commitComposing() },
     )
@@ -165,7 +166,8 @@ class MemoEditText(context: Context, private val memos: PhoneMemos) : EditText(c
         if (!reading) settleTyping()
     }
 
-    private var picked = 0
+    // A new editor (another layout, the panel unfolded) takes only requests made after it: the letters already carry the selection.
+    private var picked = memos.selectionRequest
 
     /** The memo asked for its selection to be picked ([PhoneMemos.pick]); not mid-syllable. */
     fun pick(request: Int) {
@@ -174,7 +176,32 @@ class MemoEditText(context: Context, private val memos: PhoneMemos) : EditText(c
         val length = text.length
         val start = memos.selection.start.coerceIn(0, length)
         setSelection(start, memos.selection.end.coerceIn(start, length))
-        bringPointIntoView(start)
+        reveal(start)
+    }
+
+    private var revealed = memos.revealRequest
+
+    /** The memo asked for the caret, or 찾기's place shown, to be brought into view again ([PhoneMemos.revealRequest]). */
+    fun revealAgain(request: Int) {
+        if (request == revealed) return
+        revealed = request
+        val place = painted.second?.takeIf { memos.isFinding }?.start ?: selectionStart
+        if (place >= 0) reveal(place)
+    }
+
+    /**
+     * Brings letter [offset] into view: scrolled to in the box when it scrolls itself (the phone), and asked of what
+     * scrolls round it (the wide panel, where the box is as tall as its letters). The view's own [bringPointIntoView]
+     * asks only while it has the focus, which 찾기's field holds.
+     */
+    private fun reveal(offset: Int) {
+        bringPointIntoView(offset)
+        post {
+            val layout = layout ?: return@post
+            val line = layout.getLineForOffset(offset.coerceIn(0, text.length))
+            val x = layout.getPrimaryHorizontal(offset.coerceIn(0, text.length)).toInt() + totalPaddingLeft
+            requestRectangleOnScreen(android.graphics.Rect(x - 2, layout.getLineTop(line) + totalPaddingTop, x + 2, layout.getLineBottom(line) + totalPaddingTop))
+        }
     }
 
     private var painted: Pair<List<TextRange>, TextRange?> = emptyList<TextRange>() to null
@@ -185,7 +212,7 @@ class MemoEditText(context: Context, private val memos: PhoneMemos) : EditText(c
         val moved = current != painted.second
         painted = places to current
         restyle()
-        if (moved && current != null && current.end <= text.length) bringPointIntoView(current.start)
+        if (moved && current != null && current.end <= text.length) reveal(current.start)
     }
 
     private var cardsDrawn = 0
@@ -253,6 +280,8 @@ class MemoEditText(context: Context, private val memos: PhoneMemos) : EditText(c
         inserted?.let { MemoSpans.mark(e, it, memos.typingAttrs) }
         inserted = null
         restyle()
+        // Typing brings the caret back after the letters were scrolled away, mid-syllable too (Samsung's keyboard composes every letter).
+        if (hasFocus()) reveal(selectionEnd)
         if (isComposing) return
         send()
         settleTyping()

@@ -55,6 +55,7 @@ import dev.yoom.simplify.core.calendar.UnsentWrites
 import dev.yoom.simplify.core.calendar.isFailed
 import dev.yoom.simplify.core.google.CalendarSyncError
 import dev.yoom.simplify.phone.PhoneApp
+import dev.yoom.simplify.ui.followsCaret
 import dev.yoom.simplify.ui.ButtonKind
 import dev.yoom.simplify.ui.DrawnButton
 import dev.yoom.simplify.ui.InkChoiceDialog
@@ -319,7 +320,7 @@ private fun FieldButton(text: String, isOpen: Boolean, toggle: () -> Unit) {
 private fun InkField(value: String, onChange: (String) -> Unit, prompt: String, style: TextStyle, singleLine: Boolean = true, keyboard: KeyboardType = KeyboardType.Text) {
     val c = Ink.colors
     BasicTextField(
-        value, onChange, Modifier.fillMaxWidth(), textStyle = style.copy(color = c.ink), singleLine = singleLine,
+        value, onChange, Modifier.fillMaxWidth().followsCaret(value), textStyle = style.copy(color = c.ink), singleLine = singleLine,
         maxLines = if (singleLine) 1 else 5, cursorBrush = SolidColor(c.ink), keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         decorationBox = { inner ->
             Box {

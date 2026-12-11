@@ -62,6 +62,7 @@ import dev.yoom.simplify.core.store.MemoParagraph
 import dev.yoom.simplify.core.store.MemoTableEditing
 import dev.yoom.simplify.core.store.MemoTables
 import dev.yoom.simplify.core.mobile.MemoSession
+import dev.yoom.simplify.ui.followsCaret
 import dev.yoom.simplify.ui.DrawnButton
 import dev.yoom.simplify.ui.Ink
 import dev.yoom.simplify.ui.Metrics
@@ -280,7 +281,7 @@ fun Field(value: String, onChange: (String) -> Unit, placeholder: String, modifi
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value, onChange,
-        modifier.onFocusChanged { focused = it.isFocused }.border(if (focused) Metrics.lineBox else Metrics.line, if (focused) c.ink else c.shade)
+        modifier.followsCaret(value).onFocusChanged { focused = it.isFocused }.border(if (focused) Metrics.lineBox else Metrics.line, if (focused) c.ink else c.shade)
             .padding(horizontal = Metrics.spaceM, vertical = Metrics.spaceS),
         textStyle = system(15f).copy(color = c.ink, fontFamily = if (monospace) FontFamily.Monospace else null),
         singleLine = true,

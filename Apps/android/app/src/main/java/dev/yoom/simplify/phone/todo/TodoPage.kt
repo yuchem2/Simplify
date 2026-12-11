@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,9 +57,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.FirstBaseline
@@ -88,6 +87,7 @@ import dev.yoom.simplify.core.store.TodoEntry
 import dev.yoom.simplify.core.store.TodoItem
 import dev.yoom.simplify.phone.PhoneApp
 import dev.yoom.simplify.phone.PhoneModel
+import dev.yoom.simplify.ui.followsCaret
 import dev.yoom.simplify.ui.ButtonKind
 import dev.yoom.simplify.ui.CheckBox
 import dev.yoom.simplify.ui.DrawnButton
@@ -164,15 +164,10 @@ fun TodoPage(app: PhoneApp) {
     val leave by androidx.compose.runtime.rememberUpdatedState({ finishRenaming(); model.isEditingMemo = false })
     DisposableEffect(Unit) { onDispose { leave() } }
 
-    // Scrolling the list by hand puts the keyboard away.
-    val scrollAway = remember(focus) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) focus.clearFocus()
-                return Offset.Zero
-            }
-        }
-    }
+    // Scrolling the list by hand puts the keyboard away; not the list's own scroll that keeps the field over the keyboard.
+    val list = rememberLazyListState()
+    val dragged by list.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged) focus.clearFocus() }
 
     Column(
         Modifier.fillMaxSize()
@@ -195,7 +190,7 @@ fun TodoPage(app: PhoneApp) {
             OnceHint(app, "hintTodoRowMenu", "할 일을 길게 누르면 이름·색·넘기기를 고칠 수 있어요.",
                 Modifier.padding(horizontal = Metrics.spaceXl).padding(top = Metrics.spaceM))
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(scrollAway)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), list) {
             for (scope in scopes) {
                 val entries = groups[scope].orEmpty()
                 val isFolded = scope in model.foldedTodos
@@ -455,7 +450,7 @@ private fun RenameLine(entry: TodoEntry, title: String, onTitle: (String) -> Uni
     val focus = LocalFocusManager.current
     val requester = remember { FocusRequester() }
     var hadFocus by remember { mutableStateOf(false) }
-    Row(Modifier.heightIn(min = 40.dp).onGloballyPositioned { onBounds(it.boundsInRoot()) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.heightIn(min = 40.dp).followsCaret(title).onGloballyPositioned { onBounds(it.boundsInRoot()) }, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(BOX_WIDTH), contentAlignment = Alignment.Center) { CheckBox(entry.isDone, size = 16.dp) }
         Spacer(Modifier.width(GAP))
         BasicTextField(
@@ -487,7 +482,7 @@ private fun AddLine(
     val focus = LocalFocusManager.current
     var hadFocus by remember(isOpen) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 40.dp)
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).followsCaret(title)
             .then(if (isOpen) Modifier else Modifier.plainClick(onClick = open))
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
             .padding(horizontal = Metrics.spaceXl),

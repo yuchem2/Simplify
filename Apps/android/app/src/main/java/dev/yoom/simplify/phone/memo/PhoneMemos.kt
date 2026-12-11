@@ -114,6 +114,9 @@ class PhoneMemos(private val app: PhoneApp) {
     var selectionRequest by mutableIntStateOf(0)
         private set
 
+    /** Bumped to have the editor show its caret (찾기: the place shown) again, nothing picked: the wide panel's view got shorter. */
+    var revealRequest by mutableIntStateOf(0)
+
     /** The caret is in a table's cell: the format bar's table key moves to the next cell. */
     var caretInTable by mutableStateOf(false)
         private set

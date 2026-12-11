@@ -25,6 +25,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -70,6 +81,24 @@ import kotlin.math.roundToInt
 /** A tap with no ripple: the drawn controls show pressing by their own fill. */
 fun Modifier.plainClick(enabled: Boolean = true, role: Role? = Role.Button, onClick: () -> Unit) = composed {
     clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled, role = role, onClick = onClick)
+}
+
+/**
+ * A text field kept in view as it is typed in, as an [android.widget.EditText] keeps its caret: when it takes the
+ * focus, once the keyboard is up, and at every change of its [value], mid-syllable too (Samsung's keyboard composes
+ * every letter, even English), so typing brings it back after what holds it was scrolled away. The field is a line
+ * or a few, so showing all of it shows the caret.
+ */
+fun Modifier.followsCaret(value: String): Modifier = composed {
+    val requester = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val keyboard = WindowInsets.ime
+    val density = LocalDensity.current
+    // Again at each step of the keyboard rising: the room under the field shrinks until it stops.
+    LaunchedEffect(focused, value) {
+        if (focused) snapshotFlow { keyboard.getBottom(density) }.collectLatest { requester.bringIntoView() }
+    }
+    bringIntoViewRequester(requester).onFocusChanged { focused = it.isFocused }
 }
 
 /** Square segments joined by ink lines; the chosen one is filled with ink. */

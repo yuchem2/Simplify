@@ -19,14 +19,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -68,6 +66,7 @@ import dev.yoom.simplify.phone.memo.MemoBox
 import dev.yoom.simplify.phone.memo.MemoDisplay
 import dev.yoom.simplify.phone.memo.MemoSpans
 import dev.yoom.simplify.phone.memo.PhoneMemos
+import dev.yoom.simplify.ui.followsCaret
 import dev.yoom.simplify.ui.ButtonKind
 import dev.yoom.simplify.ui.DrawnButton
 import dev.yoom.simplify.ui.Ink
@@ -153,26 +152,28 @@ internal class PanelMemoState(private val memos: PhoneMemos) {
     }
 }
 
-/** The memo section under its rule: the question, then the tabs and the open memo, or every memo one under another. [modifier] goes on the memo's box. */
+/**
+ * The memo section under its rule: the question, then the tabs and the open memo, or every memo one under another.
+ * [modifier] goes on the memo's box, at least [minHeight] tall and as tall as its letters: the panel scrolls, not the box.
+ */
 @Composable
 internal fun MemoSection(
     app: PhoneApp, wide: WideModel, period: Period, memo: PanelMemoState,
     writing: Boolean, setWriting: (Boolean) -> Unit, finding: Boolean, setFinding: (Boolean) -> Unit,
-    height: Dp, modifier: Modifier,
+    minHeight: Dp, bar: MutableState<(@Composable () -> Unit)?>, modifier: Modifier,
 ) {
     val memos = app.memos
     val tabs = memos.tabs
     memo.confirmingDelete?.let { id -> tabs.firstOrNull { it.id == id }?.let { tab -> DeleteQuestion(tab.name, { memo.cancelDelete() }) { memo.delete(id) } } }
     if (wide.memoLayout == WideModel.MemoLayout.ONE) {
         TabsRow(memos, memo, tabs)
-        // Clipped: the editor's table grid is drawn past its view's edges while it scrolls.
-        Box(modifier.fillMaxWidth().height(height).clipToBounds()) {
-            MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, backEnds = !app.wide.isModalOpen)
+        Box(modifier.fillMaxWidth()) {
+            MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, fitsText = true, minHeight = minHeight, backEnds = !app.wide.isModalOpen, pinnedBar = bar)
         }
     } else {
-        // To the panel's foot, as 하나씩's memo is, and scrolled inside: the events and ToDos stay put.
-        Box(modifier.fillMaxWidth().height(height).clipToBounds().verticalScroll(rememberScrollState())) {
-            AllMemos(app, period, memo, tabs, writing, setWriting, finding, setFinding)
+        // To the panel's foot, as 하나씩's memo is.
+        Box(modifier.fillMaxWidth().heightIn(min = minHeight)) {
+            AllMemos(app, period, memo, tabs, writing, setWriting, finding, setFinding, bar)
         }
     }
 }
@@ -275,7 +276,7 @@ private fun NameField(memo: PanelMemoState, style: TextStyle) {
         BasicTextField(
             memo.renameText, { memo.renameText = it },
             // Esc puts the name back (Swift's `InlineNameField`).
-            Modifier.matchParentSize().escapes(memo::cancelRename).focusRequester(requester).onFocusChanged {
+            Modifier.matchParentSize().followsCaret(memo.renameText).escapes(memo::cancelRename).focusRequester(requester).onFocusChanged {
                 if (it.isFocused) hadFocus = true else if (hadFocus) memo.commitRename()
             }.semantics { contentDescription = "메모 이름" },
             textStyle = style.copy(color = c.ink),
@@ -332,6 +333,7 @@ internal fun MemoAddButton(add: () -> Unit) {
 private fun AllMemos(
     app: PhoneApp, period: Period, memo: PanelMemoState, tabs: List<PhoneMemos.Tab>,
     writing: Boolean, setWriting: (Boolean) -> Unit, finding: Boolean, setFinding: (Boolean) -> Unit,
+    bar: MutableState<(@Composable () -> Unit)?>,
 ) {
     val memos = app.memos
     val density = LocalDensity.current
@@ -345,7 +347,7 @@ private fun AllMemos(
                 Column(Modifier.fillMaxWidth().reorderItem(reorder, tab.id), verticalArrangement = Arrangement.spacedBy(Metrics.spaceXs)) {
                     TabLabel(memos, memo, tab, tab.id == memos.noteID, header, isHeader = true, index, ids, reorder)
                     if (tab.id == memos.noteID) {
-                        MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, fitsText = true, backEnds = !app.wide.isModalOpen)
+                        MemoBox(app, app.model, writing, setWriting, finding, setFinding, period, showsTabs = false, fitsText = true, backEnds = !app.wide.isModalOpen, pinnedBar = bar)
                     } else {
                         StoredMemo(app, tab.id) {
                             memo.select(tab.id)

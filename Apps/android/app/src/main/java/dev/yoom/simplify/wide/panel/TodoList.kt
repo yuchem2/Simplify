@@ -8,15 +8,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -57,6 +56,7 @@ import dev.yoom.simplify.core.mobile.TodoNames
 import dev.yoom.simplify.core.period.Period
 import dev.yoom.simplify.core.store.TodoEntry
 import dev.yoom.simplify.phone.PhoneApp
+import dev.yoom.simplify.ui.followsCaret
 import dev.yoom.simplify.ui.CheckBox
 import dev.yoom.simplify.ui.Ink
 import dev.yoom.simplify.ui.InkMenu
@@ -73,14 +73,10 @@ import dev.yoom.simplify.ui.system
 import dev.yoom.simplify.wide.WideModel
 import java.util.UUID
 
-/** A plain row: its 16 dp box `spaceXxs` down, and `spaceXs` above and under. */
-private val ROW_HEIGHT = 16.dp + Metrics.spaceXxs + Metrics.spaceXs * 2
-
 /**
  * A period's ToDos in the panel (Swift's `TodoList`): tick with the box, a tap picks a row, a double tap renames
  * it, a hold opens the Mac's right-click menu (색 라벨, 넘기기), and holding then moving drags it to another place.
- * The rows stand at most three rows tall and scroll inside that, so a long list does not push the memo down;
- * the add row stays under them.
+ * Every row stands in the list, the add row under them; the panel scrolls as one, so a long list pushes the memo down.
  */
 @Composable
 internal fun TodoList(
@@ -91,15 +87,13 @@ internal fun TodoList(
     val book = app.todos
     val rows = facts.todos
     val focus = LocalFocusManager.current
-    val density = LocalDensity.current
     var picked by remember(period) { mutableStateOf<UUID?>(null) }
     var editing by remember(period) { mutableStateOf<UUID?>(null) }
     var editTitle by remember { mutableStateOf("") }
     var menuRow by remember { mutableStateOf<UUID?>(null) }
     var newTitle by remember { mutableStateOf("") }
-    var thirdRowBottom by remember { mutableStateOf(0.dp) }
     var revealsEnd by remember { mutableStateOf(false) }
-    val scroll = rememberScrollState()
+    val addRow = remember { BringIntoViewRequester() }
     val reorder = remember { Reorder<UUID>(MemoReorder.Axis.VERTICAL, 0f) }
 
     fun startEditing(entry: TodoEntry) {
@@ -135,24 +129,20 @@ internal fun TodoList(
     // A pick elsewhere (an event, another day) lets the row go, as a click outside the Mac's list does.
     LaunchedEffect(wide.selectedEventID) { if (wide.selectedEventID != null) picked = null }
     LaunchedEffect(wide.selectedDay) { picked = null }
-    LaunchedEffect(period) { scroll.scrollTo(0) }
-    // The row just added comes in last, scrolled into view.
-    LaunchedEffect(rows.size) { if (revealsEnd) { scroll.animateScrollTo(scroll.maxValue); revealsEnd = false } }
+    // The row just added comes in last, right over the add row: the panel scrolled to show that row shows both.
+    LaunchedEffect(rows.size) {
+        if (revealsEnd) {
+            revealsEnd = false
+            addRow.bringIntoView()
+        }
+    }
 
     Column {
-        val cap = maxOf(ROW_HEIGHT * 3, thirdRowBottom)
         Box(Modifier.onGloballyPositioned { reorder.container = it }) {
-            Column(
-                Modifier.heightIn(max = cap).verticalScroll(scroll)
-                    .semantics { contentDescription = "할 일 목록" },
-            ) {
-                rows.forEachIndexed { index, entry ->
+            Column(Modifier.semantics { contentDescription = "할 일 목록" }) {
+                rows.forEach { entry ->
                     val ids = { rows.map { it.id } }
-                    Box(
-                        Modifier.reorderItem(reorder, entry.id).onGloballyPositioned { at ->
-                            if (index == 2) thirdRowBottom = with(density) { (at.parentCoordinates?.localBoundingBoxOf(at)?.bottom ?: 0f).toDp() }
-                        },
-                    ) {
+                    Box(Modifier.reorderItem(reorder, entry.id)) {
                         TodoRow(
                             entry, wide, facts, isChosen = picked == entry.id && editing != entry.id,
                             isActive = editing == entry.id || menuRow == entry.id, isLifted = reorder.dragging == entry.id,
@@ -172,12 +162,9 @@ internal fun TodoList(
                     }
                 }
             }
-            // At an end with rows hidden past it: a shade line, no fade.
-            if (scroll.value > 0) EndLine(Modifier.align(Alignment.TopStart))
-            if (scroll.value < scroll.maxValue) EndLine(Modifier.align(Alignment.BottomStart))
             ReorderMarks(reorder, rows.firstOrNull { it.id == reorder.dragging }?.title, TextStyleToken.item.style, isHeader = false)
         }
-        AddRow(newTitle, { newTitle = it }) {
+        AddRow(newTitle, { newTitle = it }, Modifier.bringIntoViewRequester(addRow)) {
             val title = newTitle.trim()
             if (title.isNotEmpty()) {
                 book.add(title, period)
@@ -187,9 +174,6 @@ internal fun TodoList(
         }
     }
 }
-
-@Composable
-private fun EndLine(modifier: Modifier) = Box(modifier.fillMaxWidth().height(Metrics.line).background(Ink.colors.shade))
 
 @Composable
 private fun TodoRow(
@@ -285,7 +269,7 @@ private fun RenameField(title: String, onTitle: (String) -> Unit, finish: () -> 
     var hadFocus by remember { mutableStateOf(false) }
     BasicTextField(
         title, onTitle,
-        Modifier.fillMaxWidth().background(c.paper).escapes(cancel).focusRequester(requester).onFocusChanged {
+        Modifier.fillMaxWidth().followsCaret(title).background(c.paper).escapes(cancel).focusRequester(requester).onFocusChanged {
             if (it.isFocused) hadFocus = true else if (hadFocus) finish()
         },
         textStyle = TextStyleToken.item.style.copy(color = c.ink),
@@ -299,17 +283,17 @@ private fun RenameField(title: String, onTitle: (String) -> Unit, finish: () -> 
 
 /** + and "할 일 추가": Return adds and stays in the field for the next one. */
 @Composable
-private fun AddRow(title: String, onTitle: (String) -> Unit, add: () -> Unit) {
+private fun AddRow(title: String, onTitle: (String) -> Unit, modifier: Modifier, add: () -> Unit) {
     val c = Ink.colors
     Row(
-        Modifier.fillMaxWidth().padding(vertical = Metrics.spaceXs),
+        modifier.fillMaxWidth().padding(vertical = Metrics.spaceXs),
         horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) { Text("+", style = system(14f), color = c.inkFaint) }
         Box(Modifier.weight(1f)) {
             if (title.isEmpty()) Text("할 일 추가", style = TextStyleToken.item.style, color = c.inkFaint)
             BasicTextField(
-                title, onTitle, Modifier.fillMaxWidth().semantics { contentDescription = "할 일 추가" },
+                title, onTitle, Modifier.fillMaxWidth().followsCaret(title).semantics { contentDescription = "할 일 추가" },
                 textStyle = TextStyleToken.item.style.copy(color = c.ink),
                 cursorBrush = SolidColor(c.ink),
                 singleLine = true,

@@ -64,6 +64,7 @@ import dev.yoom.simplify.data.rememberGoogleAuthorizer
 import dev.yoom.simplify.phone.PhoneApp
 import dev.yoom.simplify.phone.calendar.CalendarController
 import dev.yoom.simplify.phone.calendar.label
+import dev.yoom.simplify.ui.followsCaret
 import dev.yoom.simplify.ui.ButtonKind
 import dev.yoom.simplify.ui.DrawnButton
 import dev.yoom.simplify.ui.Hairline
@@ -455,7 +456,7 @@ private fun HexColorDialog(initial: String, onDismiss: () -> Unit, apply: (Strin
                 Box(Modifier.size(28.dp).border(Metrics.line, c.ink).background(rgb?.let { androidx.compose.ui.graphics.Color(0xFF000000.toInt() or it) } ?: c.paper))
                 Box(Modifier.weight(1f).border(Metrics.line, c.ink).padding(Metrics.spaceM)) {
                     BasicTextField(text, { text = it.trim().take(7) }, textStyle = system(15f, tabular = true).copy(color = c.ink), singleLine = true,
-                        cursorBrush = SolidColor(c.ink), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "색 코드" })
+                        cursorBrush = SolidColor(c.ink), modifier = Modifier.fillMaxWidth().followsCaret(text).semantics { contentDescription = "색 코드" })
                 }
             }
             Text("#rrggbb로 적어요. 다른 기기에도 같은 색으로 보여요.", style = system(12f), color = c.inkSoft)
@@ -534,7 +535,7 @@ private fun BoxField(value: String, onChange: (String) -> Unit, prompt: String, 
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.spaceXs)) {
         Text(label, Modifier.clearAndSetSemantics {}, style = TextStyleToken.section.style)
         BasicTextField(
-            value, onChange, Modifier.fillMaxWidth().border(Metrics.line, c.ink).padding(Metrics.spaceM).semantics { contentDescription = label },
+            value, onChange, Modifier.fillMaxWidth().followsCaret(value).border(Metrics.line, c.ink).padding(Metrics.spaceM).semantics { contentDescription = label },
             enabled = enabled, singleLine = true, textStyle = system(15f).copy(color = if (enabled) c.ink else c.inkSoft), cursorBrush = SolidColor(c.ink),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = keyboard),

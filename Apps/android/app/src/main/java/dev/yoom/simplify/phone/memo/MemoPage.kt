@@ -47,6 +47,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,10 +66,12 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.yoom.simplify.core.mobile.MemoSession
@@ -75,6 +79,7 @@ import dev.yoom.simplify.core.period.Period
 import dev.yoom.simplify.core.period.PeriodScope
 import dev.yoom.simplify.core.store.MemoAttachments
 import dev.yoom.simplify.core.store.MemoMath
+import dev.yoom.simplify.core.store.TextRange
 import dev.yoom.simplify.phone.PhoneApp
 import dev.yoom.simplify.phone.PhoneModel
 import dev.yoom.simplify.ui.ButtonKind
@@ -118,15 +123,18 @@ fun MemoPage(app: PhoneApp) {
 /**
  * The memo box: tabs, the letters read or written, the format bar and its sheets. The wide screen's panel
  * (Swift's iPad `DayPanelMemo`) shows it for its own [period] without the tabs ([showsTabs]), as tall as its
- * letters in 모아 보기 ([fitsText]), with no swipe to another day and no inset of its own.
+ * letters ([fitsText]; in 하나씩 at least [minHeight]), its bar pinned at the panel's foot ([pinnedBar]), with no swipe to
+ * another day and no inset of its own.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun MemoBox(
     app: PhoneApp, model: PhoneModel, writing: Boolean, setWriting: (Boolean) -> Unit, finding: Boolean, setFinding: (Boolean) -> Unit,
-    period: Period = model.period, showsTabs: Boolean = true, fitsText: Boolean = false,
+    period: Period = model.period, showsTabs: Boolean = true, fitsText: Boolean = false, minHeight: Dp = 0.dp,
     /** Off while something over the box (the wide screen's settings or event popover) takes Back first. */
     backEnds: Boolean = true,
+    /** The wide panel's foot, where the format or 찾기 bar is drawn instead of under the letters. */
+    pinnedBar: MutableState<(@Composable () -> Unit)?>? = null,
 ) {
     val memos = app.memos
     val context = LocalContext.current
@@ -191,6 +199,7 @@ internal fun MemoBox(
     LaunchedEffect(model.diaryRevision) { memos.refreshChips() }
     DisposableEffect(Unit) {
         onDispose {
+            pinnedBar?.value = null
             // The tab bar or a link took the page away: writing ends with it, and what waits is written.
             memos.isFinding = false
             memos.formulaDraft = null
@@ -225,7 +234,7 @@ internal fun MemoBox(
         setWriting(true)
     }
 
-    Column(if (fitsText) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
+    Column(if (fitsText) Modifier.fillMaxWidth().heightIn(min = minHeight) else Modifier.fillMaxSize()) {
         if (showsTabs) TabRow(memos, period, onRename = { renameText = it.name; renaming = it }, onDelete = { tab ->
             val id = tab.id ?: return@TabRow
             if (memos.asksToDelete(id)) deleting = tab else memos.delete(id)
@@ -251,7 +260,13 @@ internal fun MemoBox(
                 )
             }
         }
-        if (finding) {
+        // Under short letters, down to [minHeight]: a tap there writes on after the last letter, as one on the letters' empty end does.
+        // Hidden from TalkBack, whose double tap on the letters already starts writing.
+        if (fitsText && !memos.isUnreadable) Spacer(Modifier.weight(1f).fillMaxWidth().clearAndSetSemantics {}.plainClick(role = null) {
+            memos.pick(TextRange(memos.text.length, memos.text.length))
+            setWriting(true)
+        })
+        val bar: (@Composable () -> Unit)? = if (finding) {{
             Column(Modifier.fillMaxWidth().background(c.raised).drawBehind { drawLine(c.ink, Offset.Zero, Offset(size.width, 0f), Metrics.line.toPx()) }
                 .padding(horizontal = Metrics.spaceM, vertical = Metrics.spaceXs)) {
                 FindBar(memos, replacing, { replacing = it }) {
@@ -261,7 +276,7 @@ internal fun MemoBox(
                     setWriting(true)
                 }
             }
-        } else if (writing) {
+        }} else if (writing) {{
             Box(Modifier.fillMaxWidth().background(c.raised).drawBehind { drawLine(c.ink, Offset.Zero, Offset(size.width, 0f), Metrics.line.toPx()) }
                 .padding(vertical = Metrics.spaceXs)) {
                 FormatBar(
@@ -299,27 +314,41 @@ internal fun MemoBox(
                     todo = { if (memos.canEdit) pickingTodo = true },
                 )
             }
-        }
+        }} else null
         val notice = memos.notice
-        if (memos.isDiverged) {
-            // First: it stays resolvable whatever the page moved on to.
-            Column(Modifier.padding(horizontal = Metrics.spaceL).padding(bottom = Metrics.spaceS), verticalArrangement = Arrangement.spacedBy(Metrics.spaceS)) {
-                NoticeBar(PhoneMemos.DIVERGED)
-                if (notice != null && notice != PhoneMemos.DIVERGED) NoticeBar(notice, warning = false, action = "닫기" to { memos.notice = null })
-                Row(horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
-                    DrawnButton("내 글을 새 메모로", { memos.resolveDiverged(MemoSession.Resolution.SAVE_AS_NEW_MEMO) }, kind = ButtonKind.Primary)
-                    DrawnButton("다른 기기 것 따르기", { memos.resolveDiverged(MemoSession.Resolution.TAKE_THEIRS) }, kind = ButtonKind.DangerText)
-                }
-            }
-        }
         val waiting = memos.waitingPeriod
         val open = memos.period
-        if (waiting != null && open != null) {
-            // The page moved on, but the open memo's letters are not saved yet: said plainly.
-            NoticeBar("${PhoneMemos.name(open)} 메모를 아직 저장하지 못해 이 메모를 보여 주고 있어요. 저장되면 ${PhoneMemos.name(waiting)}로 넘어가요.",
-                Modifier.padding(horizontal = Metrics.spaceL).padding(bottom = Metrics.spaceS))
-        } else if (!memos.isDiverged && notice != null) {
-            NoticeBar(notice, Modifier.padding(horizontal = Metrics.spaceL).padding(bottom = Metrics.spaceS), warning = false, action = "닫기" to { memos.notice = null })
+        val notices: (@Composable () -> Unit)? = if (!memos.isDiverged && notice == null && (waiting == null || open == null)) null else {{
+            if (memos.isDiverged) {
+                // First: it stays resolvable whatever the page moved on to.
+                Column(Modifier.padding(horizontal = Metrics.spaceL).padding(bottom = Metrics.spaceS), verticalArrangement = Arrangement.spacedBy(Metrics.spaceS)) {
+                    NoticeBar(PhoneMemos.DIVERGED)
+                    if (notice != null && notice != PhoneMemos.DIVERGED) NoticeBar(notice, warning = false, action = "닫기" to { memos.notice = null })
+                    Row(horizontalArrangement = Arrangement.spacedBy(Metrics.spaceM)) {
+                        DrawnButton("내 글을 새 메모로", { memos.resolveDiverged(MemoSession.Resolution.SAVE_AS_NEW_MEMO) }, kind = ButtonKind.Primary)
+                        DrawnButton("다른 기기 것 따르기", { memos.resolveDiverged(MemoSession.Resolution.TAKE_THEIRS) }, kind = ButtonKind.DangerText)
+                    }
+                }
+            }
+            if (waiting != null && open != null) {
+                // The page moved on, but the open memo's letters are not saved yet: said plainly.
+                NoticeBar("${PhoneMemos.name(open)} 메모를 아직 저장하지 못해 이 메모를 보여 주고 있어요. 저장되면 ${PhoneMemos.name(waiting)}로 넘어가요.",
+                    Modifier.padding(horizontal = Metrics.spaceL).padding(bottom = Metrics.spaceS))
+            } else if (!memos.isDiverged && notice != null) {
+                NoticeBar(notice, Modifier.padding(horizontal = Metrics.spaceL).padding(bottom = Metrics.spaceS), warning = false, action = "닫기" to { memos.notice = null })
+            }
+        }}
+        // The wide panel pins the notices and the bar at its foot, outside its scroll ([pinnedBar]); elsewhere they stand under the letters.
+        if (pinnedBar == null) {
+            bar?.invoke()
+            notices?.invoke()
+        } else SideEffect {
+            pinnedBar.value = if (bar == null && notices == null) null else {{
+                Column {
+                    notices?.invoke()
+                    bar?.invoke()
+                }
+            }}
         }
     }
 
