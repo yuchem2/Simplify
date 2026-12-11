@@ -249,6 +249,7 @@ class CalendarController(private val app: PhoneApp) {
             snapshots = visible
             snapshotsByID = visible.groupBy { it.id }.mapValues { it.value.first() }
         }
+        dev.yoom.simplify.widget.SimplifyWidgets.refresh(services.app)
         rebuildSlots()
     }
 

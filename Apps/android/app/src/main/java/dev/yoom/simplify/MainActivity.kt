@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // The Mac screen from WIDE_MIN_WIDTH (the Fold unfolded in landscape), the phone's below it.
         setContent { ScreenRoot(phone) }
+        dev.yoom.simplify.widget.SimplifyWidgets.publishPreviews(this)
     }
 
     /** A widget or another app opened `simplify://…` with the app already running (`singleTask`). */

@@ -72,7 +72,11 @@ class PhoneSync(private val app: PhoneApp) {
 
     init {
         // Changes to the shared settings here go out like memo changes; taking another device's in does not call this.
-        SyncedSettings.didChange = { app.scope.launch { localChanged() } }
+        SyncedSettings.didChange = {
+            app.scope.launch { localChanged() }
+            // 무늬, the first weekday and calendar colours show in the widgets too.
+            dev.yoom.simplify.widget.SimplifyWidgets.refresh(app.services.app)
+        }
         app.model.onSettingChanged = { localChanged() }
         lastSyncedAt = DiarySync.lastSyncedAt(defaults)
         (defaults[DRIVE_ACCOUNT_KEY] as? String)?.let {

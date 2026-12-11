@@ -31,4 +31,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Google sign-in for Drive and Calendar (`Identity.getAuthorizationClient`).
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    // Home-screen widgets (dev.yoom.simplify.widget).
+    implementation("androidx.glance:glance-appwidget:1.2.0")
 }

@@ -9,7 +9,11 @@ import dev.yoom.simplify.phone.memo.PhoneMemos
 import dev.yoom.simplify.phone.settings.PhoneSync
 import dev.yoom.simplify.phone.todo.TodoBook
 import dev.yoom.simplify.wide.WideModel
+import androidx.compose.runtime.snapshotFlow
+import dev.yoom.simplify.widget.SimplifyWidgets
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import java.time.Instant
 
 /**
@@ -32,6 +36,11 @@ class PhoneApp(val services: AppServices, now: Instant = Instant.now()) {
 
     /** A `simplify://…` link (a widget's) waiting for the screen to know whether it is wide ([dev.yoom.simplify.wide.ScreenRoot]). */
     var link by mutableStateOf<String?>(null)
+
+    init {
+        // Memos, ToDos and a sync pass all move the diary revision: the home-screen widgets read again.
+        scope.launch { snapshotFlow { model.diaryRevision }.drop(1).collect { SimplifyWidgets.refresh(services.app) } }
+    }
 
     /** The activity is in front (between [resumed] and [paused]). */
     var isResumed = false
@@ -62,5 +71,6 @@ class PhoneApp(val services: AppServices, now: Instant = Instant.now()) {
         memos.paused()
         calendars.paused()
         sync.paused()
+        SimplifyWidgets.refresh(services.app)
     }
 }

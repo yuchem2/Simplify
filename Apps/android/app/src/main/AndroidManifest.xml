@@ -31,5 +31,37 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/memo_files" />
         </provider>
+        <!-- Home-screen widgets (widget/SimplifyWidgets.kt). -->
+        <receiver android:name=".widget.NextEventReceiver" android:label="@string/widget_next" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_next" />
+        </receiver>
+        <receiver android:name=".widget.TodayTodoReceiver" android:label="@string/widget_todo" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_todo" />
+        </receiver>
+        <receiver android:name=".widget.TodayReceiver" android:label="@string/widget_today" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today" />
+        </receiver>
+        <receiver android:name=".widget.TodayMemoReceiver" android:label="@string/widget_memo" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_memo" />
+        </receiver>
+        <receiver android:name=".widget.MonthReceiver" android:label="@string/widget_month" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_month" />
+        </receiver>
+        <receiver android:name=".widget.MonthCalendarReceiver" android:label="@string/widget_month_calendar" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_month_calendar" />
+        </receiver>
+        <!-- The widgets' own alarm, and the clock or time zone set anew (DATE_CHANGED does not reach manifest receivers; the midnight alarm covers it). -->
+        <receiver android:name=".widget.WidgetClock" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

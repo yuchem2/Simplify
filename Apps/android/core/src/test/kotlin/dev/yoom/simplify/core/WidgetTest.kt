@@ -169,6 +169,12 @@ class WidgetTest {
         assertEquals(3, WidgetContent.timeline(now, monday, cal, limit = 3).size)
     }
 
+    @Test fun nextChangeIsTheNextStartOrEndElseMidnight() {
+        assertEquals(at(2, 14), WidgetContent.nextChange(now, monday, cal))
+        assertEquals(at(3, 0), WidgetContent.nextChange(now, emptyList(), cal))
+        assertEquals(at(3, 0), WidgetContent.nextChange(at(2, 23, 59), monday, cal))
+    }
+
     @Test fun todosPutFinishedOnesLast() {
         fun entry(title: String, done: Boolean) =
             TodoEntry(UUID.randomUUID(), null, title, done, null, 0.0, PeriodRef(PeriodScope.DAY, "2026-11-02"), emptyList(), null)

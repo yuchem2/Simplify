@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home-screen widgets' names and descriptions in the picker (iOS PhoneWidgets.swift). -->
+<resources>
+    <string name="widget_next">다음 일정</string>
+    <string name="widget_next_about">오늘 날짜와 다음 일정을 보여 줘요.</string>
+    <string name="widget_todo">오늘 할 일</string>
+    <string name="widget_todo_about">오늘 할 일을 보여 주고, 위젯에서 바로 체크해요.</string>
+    <string name="widget_today">오늘</string>
+    <string name="widget_today_about">오늘 남은 일정과 다가오는 일정을 보여 줘요.</string>
+    <string name="widget_memo">오늘 메모</string>
+    <string name="widget_memo_about">오늘 메모의 첫 줄들을 보여 줘요.</string>
+    <string name="widget_month">이번 달</string>
+    <string name="widget_month_about">이번 달 장부와 다가오는 일정, 오늘 할 일을 보여 줘요.</string>
+    <string name="widget_month_calendar">이번 달 · 달력만</string>
+    <string name="widget_month_calendar_about">이번 달 장부에 날마다 일정 제목을 보여 줘요.</string>
+</resources>

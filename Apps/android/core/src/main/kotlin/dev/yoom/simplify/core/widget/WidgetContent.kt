@@ -265,6 +265,10 @@ object WidgetContent {
         return dates.sorted().take(limit)
     }
 
+    /** When to draw the widgets again by themselves: the first [timeline] moment after [now] (at the latest the next midnight). */
+    fun nextChange(now: Instant, events: List<WidgetEvent>, calendar: SimplifyCalendar): Instant =
+        timeline(now, events, calendar).firstOrNull { it > now } ?: renewal(now, calendar)
+
     /** The end of tomorrow: past it the data read at `now` has nothing to say. */
     fun renewal(now: Instant, calendar: SimplifyCalendar): Instant = calendar.addDays(calendar.startOfDay(now), 2)
 
