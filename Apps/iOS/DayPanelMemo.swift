@@ -3,7 +3,9 @@ import SimplifyKit
 
 /// The iPad's memo section in the day panel, as the Mac's (Apps/macOS/DayPanelMemo.swift): the
 /// period's memos under the Mac's tabs one at a time (하나씩), or all of them one under another with
-/// their names as headers (모아 보기). The letters are the phone's `MemoBox`.
+/// their names as headers (모아 보기). The letters are the phone's `MemoBox`. Unlike the Mac's,
+/// nothing scrolls inside: a touch drags only the scroll it starts in, so the memos stand as tall
+/// as their letters (at least to the panel's foot) and the panel scrolls as one.
 extension DayPanel {
     @ViewBuilder
     func memoSection(_ section: Section, period: Period) -> some View {
@@ -13,20 +15,13 @@ extension DayPanel {
         }
         if model.memoLayout == .one {
             MemoTabsRow(draft: memos, tabs: tabs)
-            // Sized by the panel: a line that cannot wrap would otherwise widen it.
-            GeometryReader { geo in
-                box(period).frame(width: geo.size.width)
-            }
-            .frame(height: memoHeight)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { memoTop = $0 }
+            box(period, minHeight: memoHeight)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { memoTop = $0 }
         } else {
-            // To the panel's foot, as 하나씩's memo is, and scrolled inside: the events and ToDos stay put.
-            ScrollArea {
-                allMemos(period: period, tabs: tabs)
-                    .coordinateSpace(.named(Self.memos))
-            }
-            .frame(height: memoHeight)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { memoTop = $0 }
+            allMemos(period: period, tabs: tabs)
+                .coordinateSpace(.named(Self.memos))
+                .frame(minHeight: memoHeight, alignment: .top)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { memoTop = $0 }
         }
     }
 
@@ -40,7 +35,7 @@ extension DayPanel {
                     MemoTabLabel(draft: memos, tab: tab, isOn: tab.id == memos.noteID, font: .display(17), nsFont: Self.headerFont, isHeader: true,
                                  place: MemoTabLabel.Place(index: index, ids: ids, reorder: headerReorder))
                     if tab.id == memos.noteID {
-                        box(period, fitsText: true)
+                        box(period)
                     } else {
                         MemoReader(text: memos.shownText(note: tab.id) ?? AttributedString(), placeholder: "", scrolls: false, inset: 0) {
                             memos.select(tab.id)
@@ -61,9 +56,10 @@ extension DayPanel {
         .padding(.bottom, Metrics.spaceXs)
     }
 
-    private func box(_ period: Period, fitsText: Bool = false) -> some View {
+    private func box(_ period: Period, minHeight: CGFloat = 0) -> some View {
         MemoBox(memos: memos, period: period, requestedNote: $requestedNote, isShown: true, writing: $memoWriting,
-                finding: $memoFinding, step: { _ in }, showsTabs: false, fitsText: fitsText, inset: 0) { _ in }
+                finding: $memoFinding, step: { _ in }, showsTabs: false, fitsText: true, minHeight: minHeight,
+                pinsBar: true, inset: 0) { _ in }
     }
 
     private static var headerFont: UIFont { UIFont(name: "GowunBatang-Bold", size: 17) ?? .boldSystemFont(ofSize: 17) }

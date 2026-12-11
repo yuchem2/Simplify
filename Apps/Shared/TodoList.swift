@@ -14,11 +14,16 @@ import SimplifyKit
 ///
 /// The rows stand at most three rows tall (`cap`: the first three rows as laid out, a row with a
 /// line under its title taller) and scroll inside that, so a long list does not push the memo
-/// down; the add row stays under them.
+/// down; the add row stays under them. On the iPad they all stand, and the panel scrolls: a
+/// touch drags only the scroll it starts in.
 struct TodoList: View {
     let period: Period
     let model: AppModel
     let memos: PanelMemos
+    #if !os(macOS)
+    /// The panel's scroll, which brings a row into view in place of the rows' own.
+    let panelScroll: Binding<ScrollPosition>
+    #endif
     @State private var newTitle = ""
     @State private var editing: UUID?
     @State private var editTitle = ""
@@ -55,8 +60,14 @@ struct TodoList: View {
     private var todos: TodoBook { memos.todos }
     /// The rows show their first three whole at most; more scroll inside.
     private var cap: CGFloat { max(Self.listCap, thirdRowBottom) }
-    /// More rows than the list shows at once.
-    private var scrolls: Bool { rowsHeight > cap + 0.5 }
+    /// More rows than the list shows at once; never on the iPad.
+    private var scrolls: Bool {
+        #if os(macOS)
+        rowsHeight > cap + 0.5
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         let rows = todos.entries(for: period)
@@ -169,6 +180,9 @@ struct TodoList: View {
 
     /// Scrolls the rows just enough that `id`'s row shows whole; a row in view stays put.
     private func reveal(_ id: UUID) {
+        #if !os(macOS)
+        panelScroll.wrappedValue.scrollTo(id: id)
+        #endif
         guard scrolls, let frame = places.frames[id] else { return }
         if frame.minY < places.offset {
             rowsScroll.scrollTo(y: max(0, frame.minY))

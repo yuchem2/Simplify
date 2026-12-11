@@ -12,7 +12,9 @@ struct DayPanel: View {
     /// The scroll view's height, and the memo's top inside its content: the memo takes what is left.
     @State var viewport: CGFloat = 0
     @State var memoTop: CGFloat = 0
-    /// The panel's scroll, moved only to bring the memo's caret line into view.
+    /// The panel's scroll, moved only to bring the memo's caret line into view (on the iPad a ToDo
+    /// row, and back to the top for another period; the iPad's caret moves the scroll view itself,
+    /// `MemoTextEditor`).
     @State var scroll = ScrollPosition()
     @State var scrolledTo: CGFloat = 0
     /// A memo header being dragged in 모아 보기.
@@ -28,6 +30,13 @@ struct DayPanel: View {
     @State var memoWriting = false
     @State var memoFinding = false
     @State var requestedNote: UUID?
+    /// The memo's bar (서식, 찾기) while it is written, pinned at the panel's foot.
+    @State var memoBar: MemoBar?
+    /// The panel's foot and the keyboard's top, on the screen: SwiftUI's room for the keyboard on
+    /// the iPad stops short of the keyboard's top (its bar of shortcuts), which would hide the
+    /// memo's bar, so the bar stands the rest higher.
+    @State var panelBottom: CGFloat = 0
+    @State var keyboardTop = CGFloat.infinity
     #endif
 
     /// Beside the small month, whose list already shows the day's events.
@@ -125,7 +134,11 @@ struct DayPanel: View {
                                 #endif
                                 memoSection(section, period: period)
                             } else if !model.isTodoFolded {
+                                #if os(macOS)
                                 TodoList(period: period, model: model, memos: memos)
+                                #else
+                                TodoList(period: period, model: model, memos: memos, panelScroll: $scroll)
+                                #endif
                             }
                         }
                         #if os(macOS)
@@ -142,6 +155,25 @@ struct DayPanel: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in scrolledTo = offset }
+            #if !os(macOS)
+            // Over the keyboard wherever the memo is scrolled; the content scrolls clear of both.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    memoBar?.view
+                    Color.clear.frame(height: max(0, panelBottom - keyboardTop))
+                }
+            }
+            .onPreferenceChange(MemoBarKey.self) { memoBar = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { panelBottom = $0 }
+            // shortcut: the keyboard's screen frame is read as the window's, true while the app fills
+            // the screen's height; a shorter Stage Manager window would want it converted.
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                // Only a keyboard docked at the screen's foot: a floating or split one leaves the panel's foot free.
+                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .zero
+                let screen = (note.object as? UIScreen)?.bounds ?? .zero
+                keyboardTop = !frame.isEmpty && abs(frame.maxY - screen.maxY) < 1 ? frame.minY : .infinity
+            }
+            #endif
         }
         .background(.paper)
         .overlay { PanelPopLayer(model: model, calendars: calendars, memos: memos) }
@@ -155,6 +187,8 @@ struct DayPanel: View {
             memoWriting = false
             memoFinding = false
             memos.open(period)
+            // Nothing scrolls inside the iPad's panel, so the new period starts at its top.
+            scroll.scrollTo(edge: .top)
         }
         // The calendar's keys and the commands wait while a memo is written here.
         .onChange(of: memoWriting || memoFinding, initial: true) { _, on in memos.isWriting = on }
