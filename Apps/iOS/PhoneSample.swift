@@ -9,13 +9,17 @@ import SimplifyKit
 /// calendar cache and accounts are not touched.
 enum PhoneSample {
     static var isOn: Bool { ProcessInfo.processInfo.environment["SIMPLIFY_SAMPLE"] != nil }
-    /// Which screen a screenshot run opens: `memo`, `todo`, `todofolded`, `adding`, `import`, `week`, `folded`, `settings`, `icloud`, `event`, `write`.
+    /// Which screen a screenshot run opens: `memo`, `todo`, `todofolded`, `adding`, `import`, `week`, `folded`, `settings`, `icloud`, `event`, `write`; checks: `memo-tabs`, `event-discard`, `event-delete`, `import-discard`, `pass-discard`, `undo`.
     static var shot: String? { ProcessInfo.processInfo.environment["SIMPLIFY_SHOT"] }
 
     @MainActor static func open(_ model: PhoneModel) {
         switch shot {
-        case "memo", "write", "switch", "typing": model.tab = .memo
-        case "todo", "adding", "import": model.tab = .todo
+        case "memo", "write", "switch", "typing", "undo", "undo-typing": model.tab = .memo
+        // The sample's memos are on 12월 7일 (the mockup's today): its named tab 회의록.
+        case "memo-tabs":
+            model.tab = .memo
+            model.select(model.calendar.date(from: DateComponents(year: 2026, month: 12, day: 7))!)
+        case "todo", "adding", "import", "import-discard", "pass-discard": model.tab = .todo
         case "todofolded": model.tab = .todo; model.foldedTodos = [.week]
         case "week": model.calendarMode = .week
         case "folded": model.calendarMode = .month; model.isMonthFolded = true

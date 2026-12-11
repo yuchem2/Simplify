@@ -10,17 +10,20 @@ struct EventSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var opened: Field?
     @State private var asking: Question?
+    @State private var askingDiscard = false
 
     enum Field { case start, end, endDay }
     enum Question: Identifiable {
         case save, delete
+        /// 일정 삭제 of an event that does not repeat: asked once, with its title.
+        case deleteOne
         var id: Self { self }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("취소") { dismiss() }.buttonStyle(DrawnButtonStyle(.plain))
+                Button("취소") { if editor.isDirty { askingDiscard = true } else { dismiss() } }.buttonStyle(DrawnButtonStyle(.plain))
                 Spacer()
                 Text(editor.isNew ? "새 일정" : "일정 고치기").font(.system(size: 15, weight: .semibold))
                 Spacer()
@@ -59,7 +62,7 @@ struct EventSheet: View {
                         NoticeBar(message).padding(Metrics.spaceXl)
                     }
                     if !editor.isNew {
-                        Button("일정 삭제") { editor.isRepeating ? (asking = .delete) : delete(.thisOccurrence) }
+                        Button("일정 삭제") { asking = editor.isRepeating ? .delete : .deleteOne }
                             .buttonStyle(DrawnButtonStyle(.dangerText))
                             .padding(.top, Metrics.spaceXxl)
                     }
@@ -74,12 +77,28 @@ struct EventSheet: View {
         .presentationBackground(Color.paper)
         .presentationCornerRadius(0)
         .overlay(alignment: .top) { Rectangle().fill(.ink).frame(height: Metrics.lineSpine) }
-        .confirmationDialog("반복 일정이에요", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+        .discardGuard(editor.isDirty, asking: $askingDiscard) { dismiss() }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            if PhoneSample.shot == "event-discard" { editor.fields.title += " 2차"; askingDiscard = true }
+            if PhoneSample.shot == "event-delete" { asking = editor.isRepeating ? .delete : .deleteOne }
+        }
+        #endif
+        .confirmationDialog(asking == .deleteOne ? "이 일정을 지울까요?" : "반복 일정이에요",
+                            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                             titleVisibility: .visible, presenting: asking) { question in
-            Button("이 일정만") { answer(question, .thisOccurrence) }
-            Button("이후 모든 일정") { answer(question, .thisAndFollowing) }
-            Button("모든 일정") { answer(question, .allOccurrences) }
-            Button("취소", role: .cancel) {}
+            if question == .deleteOne {
+                Button("지우기", role: .destructive) { delete(.thisOccurrence) }
+            } else {
+                Button("이 일정만") { answer(question, .thisOccurrence) }
+                Button("이후 모든 일정") { answer(question, .thisAndFollowing) }
+                Button("모든 일정") { answer(question, .allOccurrences) }
+            }
+            // Shown for the one-event question, as on Android; a popover hides a `.cancel` button.
+            Button("취소", role: question == .deleteOne ? nil : .cancel) {}
+        } message: { question in
+            if question == .deleteOne { Text(deletedTitle) }
         }
     }
 
@@ -238,7 +257,7 @@ struct EventSheet: View {
     private func answer(_ question: Question, _ scope: CalendarController.WriteScope) {
         switch question {
         case .save: write(scope)
-        case .delete: delete(scope)
+        case .delete, .deleteOne: delete(scope)
         }
     }
 
@@ -253,6 +272,12 @@ struct EventSheet: View {
                 editor.phase = .failed(error.eventWriteMessage)
             }
         }
+    }
+
+    /// The event's title as it is on the calendar, for the question before it goes.
+    private var deletedTitle: String {
+        let title = editor.occurrence?.title ?? editor.fields.title
+        return title.trimmingCharacters(in: .whitespaces).isEmpty ? "(제목 없음)" : title
     }
 
     private func delete(_ scope: CalendarController.WriteScope) {

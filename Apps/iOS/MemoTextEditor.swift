@@ -153,6 +153,7 @@ struct MemoTextEditor: UIViewRepresentable {
             memos.commitEditor = { [weak self] in self?.commitComposing() }
             memos.isComposing = { [weak self] in self?.isComposing ?? false }
             memos.typing = { [weak self] change in self?.changeTyping(change) }
+            memos.undoManager = { [weak self] in self?.textView?.undoManager }
             memos.typingValues = { [weak self] in self.map { MemoNSText.container($0.textView?.typingAttributes ?? [:]) } ?? AttributeContainer() }
         }
 
@@ -160,6 +161,7 @@ struct MemoTextEditor: UIViewRepresentable {
         /// `SIMPLIFY_SHOT=typing`: types as the Korean keyboard does (marked syllables, then Return)
         /// through the text view's own input methods, and logs what the view and the memo hold.
         func typeForCheck() {
+            if PhoneSample.shot == "undo-typing" { undoTypingCheck() }
             guard PhoneSample.shot == "typing" else { return }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(3))
@@ -256,6 +258,28 @@ struct MemoTextEditor: UIViewRepresentable {
                       String(bodies[1].characters).debugDescription)
             }
         }
+
+        /// `SIMPLIFY_SHOT=undo-typing`: typed words, a format bar change and a table key go back in
+        /// order through the view's undo, and come again.
+        private func undoTypingCheck() {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard let view = self?.textView, let memos = self?.memos, let undo = view.undoManager else { return }
+                @MainActor func step(_ name: String, _ change: () -> Void) async {
+                    change()
+                    try? await Task.sleep(for: .milliseconds(500))
+                    NSLog("UNDO-TYPING %@ view=%@ memo=%@ bold=%@", name, view.textStorage.string.debugDescription,
+                          String(memos.text.characters).debugDescription, "\(memos.text.runs.contains { $0[MemoAttributes.Bold.self] == true })")
+                }
+                view.selectedRange = NSRange(location: view.textStorage.length, length: 0)
+                await step("type") { view.insertText("가나다") }
+                await step("bold") { memos.selectedRange = NSRange(location: 0, length: 2); memos.toggle(MemoAttributes.Bold.self) }
+                await step("type more") { view.selectedRange = NSRange(location: view.textStorage.length, length: 0); view.insertText(" 라마") }
+                await step("return") { view.insertText("\n") }
+                for name in ["undo return", "undo more", "undo bold", "undo type"] { await step(name) { undo.undo() } }
+                for name in ["redo type", "redo bold", "redo more", "redo return"] { await step(name) { undo.redo() } }
+            }
+        }
         #endif
 
         private var isComposing: Bool { textView?.markedTextRange != nil }
@@ -270,10 +294,19 @@ struct MemoTextEditor: UIViewRepresentable {
             let styled = MemoDisplay.styled(memos.text)
             // Before the letters go in: their paragraphs are made with it.
             hasRange = Self.hasRange(in: styled.string)
-            textView.attributedText = styled
             // Undo steps were made on the letters just replaced (maybe another memo's); an undo of
-            // the editor's own key keeps the rest.
-            if clearsUndo { textView.undoManager?.removeAllActions() }
+            // the editor's own key keeps the rest, and the format bar's change is a step of its own.
+            let made = memos.undoable.flatMap { $0.version == version ? $0 : nil }
+            memos.undoable = nil
+            if made == nil, clearsUndo {
+                textView.attributedText = styled
+                textView.undoManager?.removeAllActions()
+                lastTyping = nil
+            } else {
+                // Not `attributedText`: setting it throws away the text view's whole undo history.
+                textView.textStorage.setAttributedString(styled)
+            }
+            if let made { registerUndo(of: made.letters, selection: made.selection, in: textView) }
             textView.selectedRange = NSRange(location: min(selection.location, styled.length),
                                              length: max(0, min(selection.length, styled.length - min(selection.location, styled.length))))
             if styled.length == 0 { textView.typingAttributes = MemoDisplay.attributes(for: [:]) }
@@ -332,7 +365,9 @@ struct MemoTextEditor: UIViewRepresentable {
         func commitComposing() {
             guard let textView, isComposing else { return }
             textView.unmarkText()
+            let before = memos.text, caret = memos.selectedRange
             memos.editorTyped(MemoNSText.read(textView.textStorage), selection: textView.selectedRange, basedOn: shown)
+            if memos.text != before { typed(from: before, selection: caret, in: textView) }
         }
 
         private var cardsDrawn = 0
@@ -397,7 +432,9 @@ struct MemoTextEditor: UIViewRepresentable {
             guard !isComposing else { return }
             // An edit of the version shown; letters from an older one (another memo opened while a
             // syllable was composed) are not taken (`MemoSession.typed`).
+            let before = memos.text, caret = memos.selectedRange
             memos.editorTyped(MemoNSText.read(textView.textStorage), selection: textView.selectedRange, basedOn: shown)
+            if memos.text != before { typed(from: before, selection: caret, in: textView) }
             // The memo changed them (a refused edit, marks taken off typed letters), or a newer version
             // waited for the composing to end: shown once UIKit has finished with this key (replacing
             // the letters inside its own input handling can upset the key it is handling).
@@ -462,11 +499,29 @@ struct MemoTextEditor: UIViewRepresentable {
             return false
         }
 
-        /// The key's edit as one undo step: the letters as they were, and the caret.
+        /// When typing last made an undo step; nil once another step (or a cleared history) came after.
+        private var lastTyping: Date?
+
+        /// Typing as undo steps: one a burst, a pause of a second or another step between starting the next.
+        private func typed(from letters: AttributedString, selection: NSRange, in textView: UITextView) {
+            if let last = lastTyping, Date.now.timeIntervalSince(last) < 1 {
+                lastTyping = .now
+                return
+            }
+            registerUndo(of: letters, selection: selection, in: textView)
+            lastTyping = .now
+        }
+
+        /// A key's, the format bar's or typing's edit as one undo step: the letters as they were, and
+        /// the caret. Registered again the other way while undoing, so 다시 하기 makes it once more.
         private func registerUndo(of letters: AttributedString, selection: NSRange, in textView: UITextView) {
+            lastTyping = nil
             textView.undoManager?.registerUndo(withTarget: self) { coordinator in
+                guard let view = coordinator.textView else { return }
+                let now = coordinator.memos.text, caret = view.selectedRange
                 coordinator.memos.restore(letters, selection: selection)
                 coordinator.show(version: coordinator.memos.editorVersion, force: true, clearsUndo: false)
+                coordinator.registerUndo(of: now, selection: caret, in: view)
             }
         }
 
@@ -963,6 +1018,13 @@ final class MemoUITextView: UITextView {
     weak var book: PhoneMemos?
     /// On its way out of the window, where ending its editing is not the writer's doing.
     private(set) var isLeavingWindow = false
+
+    /// The memo's own undo history, every step registered by the editor (`Coordinator.registerUndo`,
+    /// typing too): UIKit's text undo manager drops all its steps whenever the letters are put in
+    /// from outside (the format bar, a table key, undo itself). Lazy: the view is made by an
+    /// Objective-C initializer that skips Swift's stored defaults.
+    private lazy var history = UndoManager()
+    override var undoManager: UndoManager? { history }
 
     override func willMove(toWindow newWindow: UIWindow?) {
         isLeavingWindow = newWindow == nil

@@ -342,6 +342,12 @@ final class PhoneMemos {
 
     private func pushToEditor() { session.bump() }
 
+    /// The format bar's last change (`apply`): the letters and selection before it, and the version
+    /// it made. The editor shows that version as an undo step instead of clearing its undo.
+    @ObservationIgnored var undoable: (letters: AttributedString, selection: NSRange, version: Int)?
+    /// Set by the editor: its undo manager, for the format bar's 되돌리기 · 다시 하기.
+    @ObservationIgnored var undoManager: (() -> UndoManager?)?
+
     /// The editor's committed letters (never mid-syllable), made from the version it last showed.
     /// Letters from an older version (another memo opened meanwhile) are not an edit of this one;
     /// the editor shows the new version instead.
@@ -913,6 +919,8 @@ final class PhoneMemos {
     private func apply(unlocked: Bool = false, _ body: (inout AttributedString) -> Void) {
         beginChange()
         guard canEdit else { return }
+        // Before `body`, which may move the selection.
+        let before = text, selection = selectedRange
         var new = text
         body(&new)
         // Nothing changed (a caret's empty line): the editor is left alone, its typing style too.
@@ -924,6 +932,8 @@ final class PhoneMemos {
             textChanged()
         }
         pushToEditor()
+        // Turned back by the memo's rules: nothing to undo.
+        if text != before { undoable = (before, selection, editorVersion) }
     }
 
     /// A place in the letters (UTF-16) as a count of characters, which the attachment rules count in.

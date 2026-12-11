@@ -29,7 +29,28 @@ struct MemoPage: View {
         }
         #if DEBUG && targetEnvironment(simulator)
         .task {
-            if PhoneSample.shot == "write" || PhoneSample.shot == "typing" { try? await Task.sleep(for: .seconds(2.5)); writing = true }
+            if PhoneSample.shot == "write" || PhoneSample.shot == "typing" || PhoneSample.shot?.hasPrefix("undo") == true { try? await Task.sleep(for: .seconds(2.5)); writing = true }
+            // `undo`: the format bar's changes and a table go back and come again through 되돌리기 · 다시 하기.
+            if PhoneSample.shot == "undo" {
+                try? await Task.sleep(for: .seconds(1.5))
+                let start = memos.text
+                @MainActor func log(_ step: String) {
+                    let bold = memos.text.runs.contains { $0[MemoAttributes.Bold.self] == true }
+                    let manager = memos.undoManager?()
+                    NSLog("UNDO-CHECK %@ same-as-start=%@ bold=%@ length=%d canUndo=%@ canRedo=%@", step, "\(memos.text == start)", "\(bold)",
+                          memos.text.characters.count, "\(manager?.canUndo == true)", "\(manager?.canRedo == true)")
+                }
+                @MainActor func step(_ name: String, _ change: () -> Void) async {
+                    change()
+                    try? await Task.sleep(for: .seconds(0.5))
+                    log(name)
+                }
+                await step("time") { memos.insertTime() }
+                await step("bold") { memos.selectedRange = NSRange(location: 0, length: 4); memos.toggle(MemoAttributes.Bold.self) }
+                await step("table") { memos.table(.insert) }
+                for name in ["undo table", "undo bold", "undo time"] { await step(name) { memos.undoManager?()?.undo() } }
+                for name in ["redo time", "redo bold", "redo table"] { await step(name) { memos.undoManager?()?.redo() } }
+            }
             // Review #1 check: switch tabs back and forth, then report whether either stored body changed.
             if PhoneSample.shot == "switch" {
                 let tabs = memos.tabs(for: model.period)
@@ -160,6 +181,10 @@ struct MemoBox: View {
             } else if !memos.isDiverged, let notice = memos.notice {
                 NoticeBar(notice, tone: .info, action: (label: "닫기", perform: { memos.notice = nil }))
                     .padding(.horizontal, Metrics.spaceL).padding(.bottom, Metrics.spaceS)
+            }
+            if showsTabs, !showsEditor,
+               memos.tabs(for: period).contains(where: { $0.id != nil && $0.name != PhoneMemos.periodName(period.scope) }) {
+                LongPressHint("hint.memoTabLongPress", "메모 탭을 길게 누르면 이름 바꾸기·옮기기·지우기를 할 수 있어요.")
             }
         }
         .preference(key: MemoBarKey.self, value: pinsBar && (finding || writing)
@@ -465,10 +490,16 @@ private struct FormatBar: View {
     let photos: () -> Void
     let files: () -> Void
     let todo: () -> Void
+    @State private var canUndo = false
+    @State private var canRedo = false
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
+                // The text view's own undo: typing, the keys and every change made here (`PhoneMemos.apply`).
+                undoKey("arrow.uturn.backward", label: "되돌리기", enabled: canUndo) { $0.undo() }
+                undoKey("arrow.uturn.forward", label: "다시 하기", enabled: canRedo) { $0.redo() }
+                rule
                 // Letters.
                 key("B", label: "굵게", on: memos.isOn(MemoAttributes.Bold.self)) { memos.toggle(MemoAttributes.Bold.self) }
                     .fontWeight(.bold)
@@ -522,6 +553,32 @@ private struct FormatBar: View {
             .padding(.horizontal, Metrics.spaceS)
         }
         .scrollIndicators(.hidden)
+        .onAppear(perform: refreshUndo)
+        .onChange(of: memos.editorVersion) { refreshUndo() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerCheckpoint)) { _ in refreshUndo() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { _ in refreshUndo() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { _ in refreshUndo() }
+    }
+
+    private func refreshUndo() {
+        // After the change that posted this has finished (a removed history posts nothing).
+        DispatchQueue.main.async {
+            let manager = memos.undoManager?()
+            canUndo = manager?.canUndo == true
+            canRedo = manager?.canRedo == true
+        }
+    }
+
+    private func undoKey(_ image: String, label: String, enabled: Bool, _ step: @escaping (UndoManager) -> Void) -> some View {
+        Button {
+            // A syllable still being composed goes in first, so it is undone as a whole.
+            memos.commitEditor?()
+            if let manager = memos.undoManager?() { step(manager) }
+            refreshUndo()
+        } label: { face("", image: image, on: false, color: enabled ? nil : .inkFaint) }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .accessibilityLabel(label)
     }
 
     /// In a table: its rows, columns and the table itself, as the Mac's right-click menu.
